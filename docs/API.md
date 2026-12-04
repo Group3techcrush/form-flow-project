@@ -86,7 +86,7 @@ HTTP/1.1 200 OK
 Content-Type: application/json; charset=utf-8
 Cache-Control: no-store
 
-{"version":"1.0.0","commit":"e9ef3525815f71476a77c243b0cb6090ba8f8174","buildTime":"2026-12-04T02:47:43Z","environment":"production"}
+{"version":"1.0.0","commit":"f842d14e07ab13079d00873853c82c343ba8ee95","buildTime":"2026-12-04T09:45:49Z","environment":"production"}
 ```
 
 ### `POST /api/submissions`

@@ -7,14 +7,14 @@ Combined handover for work package 1 (frontend, Group 1) and work package 2 (bac
 
 | Commit | Summary |
 |---|---|
-| `5d9f3c4` | docs: audit, decisions log, MongoDB ADR; root `.gitignore`; stray root lockfile removed |
-| `a5c7422` | feat(backend): Express skeleton with health, version and error handling |
-| `1b9af4f` | feat(backend): MongoDB persistence and migrations |
-| `80a3562` | feat(backend): hardening and failure mode tests |
-| `e9ef352` | fix(frontend): API integration and complete form UX |
-| `21bd8a6` | chore(docker): images, Nginx and Compose stack |
-| `3bb1cb9` | ci: lint, test, build and publish workflow |
-| (this commit) | docs: API, runbook, test report, handover, READMEs |
+| `40315c7` | docs: audit, decisions log, MongoDB ADR; root `.gitignore`; stray root lockfile removed |
+| `aef26da` | feat(backend): Express skeleton with health, version and error handling |
+| `9bbbdca` | feat(backend): MongoDB persistence and migrations |
+| `7647644` | feat(backend): hardening and failure mode tests |
+| `32329fa` | fix(frontend): API integration and complete form UX |
+| `811201a` | chore(docker): images, Nginx and Compose stack |
+| `c47f926` | ci: lint, test, build and publish workflow |
+| `f842d14` | docs: API, runbook, test report, handover, READMEs |
 
 ## 1. Features delivered
 

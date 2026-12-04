@@ -1,6 +1,6 @@
 # FormFlow Test Report
 
-Date: 2026-12-04. Code under test: branch `main`, commits `5d9f3c4` through `3bb1cb9` plus the documentation commit that adds this file. Images for the end to end run were built from the phase 6 working tree; the commit shown by `/api/version` (`e9ef352...`) is the `GIT_SHA` build argument, which was the last commit at build time.
+Date: 2026-12-04. Code under test: branch `main`, commits `40315c7` through `c47f926` plus the documentation commit that adds this file. The `/api/version` result in row 3 and the footer in section 6 were captured from images rebuilt at `f842d14` (same application code as the phase 6 build); the commit shown is the `GIT_SHA` build argument.
 
 ## 1. Summary
 
@@ -80,7 +80,7 @@ Commands from the brief, run with `HTTP_PORT=8080`. Response headers are shorten
 |---|---|---|---|
 | 1 | `docker compose up -d --build` then `docker compose ps -a` | All healthy, `migrate` exited 0 | `backend`, `frontend`, `mongo` healthy; `migrate` `Exited (0)`; mongo init logged `created user "formflow_app" with readWrite on "formflow"` |
 | 2 | `curl -i http://localhost:8080/api/health` | 200 | `200 OK` `{"status":"ok","checks":{"database":"up"},...}` with `X-Request-Id` (32 hex characters from Nginx) |
-| 3 | `curl -i http://localhost:8080/api/version` | Version and commit from CI variables | `200 OK` `{"version":"1.0.0","commit":"e9ef3525815f71476a77c243b0cb6090ba8f8174","buildTime":"2026-12-04T02:47:43Z","environment":"production"}` |
+| 3 | `curl -i http://localhost:8080/api/version` | Version and commit from CI variables | `200 OK` `{"version":"1.0.0","commit":"f842d14e07ab13079d00873853c82c343ba8ee95","buildTime":"2026-12-04T09:45:49Z","environment":"production"}` |
 | 4 | Valid POST (John Doe) | 201 with `Location` | `201 Created`, `Location: /api/submissions/6b122ac3e0db20a6bb6a602d`, body with `id`, normalised fields and `createdAt` |
 | 5 | POST `{"name":"","email":"bad"}` | 400 with field details | `400` `VALIDATION_ERROR` with `name`, `email` and `message` details |
 | 6 | POST with `"email":{"$gt":""}` | 400, nothing stored | `400` `VALIDATION_ERROR` `{"field":"email","message":"Email must be a string"}` |
@@ -118,7 +118,7 @@ Additional checks:
 | Check | Result |
 |---|---|
 | Page load in Chrome at `http://localhost:8080/` | Renders under the CSP; no console messages or CSP violations after reload |
-| Footer | "Version 1.0.0 (e9ef352)" |
+| Footer | "Version 1.0.0 (f842d14)" |
 | Empty submit | Errors under each field, focus moved to Name, form level message |
 | Valid submit | "Thank you! Your message has been sent." Form cleared. Record present in MongoDB with the email lowercased |
 | Submit with the backend stopped | "Our service is temporarily unavailable. Your message was not sent." Input kept |

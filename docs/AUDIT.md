@@ -123,26 +123,26 @@ Status at the end of phase 8. All findings are fixed; none are deferred.
 
 | ID | Status | Where |
 |---|---|---|
-| F-01 | Not reproduced for `index.html` (doctype was valid); stray `//` removed from `vite.config.js` | `e9ef352` |
-| F-02 | Fixed: PNG favicon type, apple touch icon, title "FormFlow: Contact us", description, theme colour | `e9ef352` |
-| F-03 | Fixed: field is `message` everywhere | `e9ef352` |
-| F-04 | Fixed: form posts to `/api/submissions`; success only on 201; console logging removed | `e9ef352` |
-| F-05 | Fixed: validation mirroring the backend, loading state, duplicate submit guard, error states | `e9ef352` |
-| F-06 | Fixed: `aria-live` status, `aria-invalid`, `aria-describedby`, header with `<h1>` | `e9ef352` |
-| F-07 | Fixed: visible focus outline, 4.8:1 input borders, disabled style, reduced motion | `e9ef352` |
-| F-08 | Fixed: branding header, introduction, footer with release version | `e9ef352` |
-| F-09 | Fixed: global styles in `index.css`; duplicate logo removed | `e9ef352` |
+| F-01 | Not reproduced for `index.html` (doctype was valid); stray `//` removed from `vite.config.js` | `32329fa` |
+| F-02 | Fixed: PNG favicon type, apple touch icon, title "FormFlow: Contact us", description, theme colour | `32329fa` |
+| F-03 | Fixed: field is `message` everywhere | `32329fa` |
+| F-04 | Fixed: form posts to `/api/submissions`; success only on 201; console logging removed | `32329fa` |
+| F-05 | Fixed: validation mirroring the backend, loading state, duplicate submit guard, error states | `32329fa` |
+| F-06 | Fixed: `aria-live` status, `aria-invalid`, `aria-describedby`, header with `<h1>` | `32329fa` |
+| F-07 | Fixed: visible focus outline, 4.8:1 input borders, disabled style, reduced motion | `32329fa` |
+| F-08 | Fixed: branding header, introduction, footer with release version | `32329fa` |
+| F-09 | Fixed: global styles in `index.css`; duplicate logo removed | `32329fa` |
 | F-10 | Fixed: frontend README rewritten | phase 8 commit |
-| F-11 | Fixed: stray root lockfile removed | `5d9f3c4` |
-| F-12 | Fixed: devtools option and the three `@vitejs/devtools*` packages removed | `e9ef352` |
-| F-13 | Fixed: uncommitted change discarded with owner approval; lockfile regenerated; Alpine (musl) build verified in Docker | `e9ef352`, `21bd8a6` |
-| F-14 | Fixed: root `.gitignore` ignores `.env` and `.env.*` except `.env.example` | `5d9f3c4` |
-| F-15 | Fixed: Vite dev and preview proxy for `/api` | `e9ef352` |
-| F-16 | Fixed: Vitest and Testing Library tests, `engines` field | `e9ef352` |
-| F-17 | Fixed: backend API with all required routes | `a5c7422`, `1b9af4f`, `80a3562` |
-| F-18 | Fixed: MongoDB with validator, migrations, volume, least privilege users | `1b9af4f`, `21bd8a6` |
-| F-19 | Fixed: Dockerfiles, Nginx config, Compose files | `21bd8a6` |
-| F-20 | Fixed: validated configuration and `.env.example` files | `a5c7422`, `21bd8a6` |
-| F-21 | Fixed: CI workflow with traceable image builds | `3bb1cb9` |
+| F-11 | Fixed: stray root lockfile removed | `40315c7` |
+| F-12 | Fixed: devtools option and the three `@vitejs/devtools*` packages removed | `32329fa` |
+| F-13 | Fixed: uncommitted change discarded with owner approval; lockfile regenerated; Alpine (musl) build verified in Docker | `32329fa`, `811201a` |
+| F-14 | Fixed: root `.gitignore` ignores `.env` and `.env.*` except `.env.example` | `40315c7` |
+| F-15 | Fixed: Vite dev and preview proxy for `/api` | `32329fa` |
+| F-16 | Fixed: Vitest and Testing Library tests, `engines` field | `32329fa` |
+| F-17 | Fixed: backend API with all required routes | `aef26da`, `9bbbdca`, `7647644` |
+| F-18 | Fixed: MongoDB with validator, migrations, volume, least privilege users | `9bbbdca`, `811201a` |
+| F-19 | Fixed: Dockerfiles, Nginx config, Compose files | `811201a` |
+| F-20 | Fixed: validated configuration and `.env.example` files | `aef26da`, `811201a` |
+| F-21 | Fixed: CI workflow with traceable image builds | `c47f926` |
 | F-22 | Fixed: README, API, runbook, test report, handover | phase 8 commit |
 
