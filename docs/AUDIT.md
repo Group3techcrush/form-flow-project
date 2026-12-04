@@ -116,3 +116,33 @@ Each phase ends with its verification commands and one focused conventional comm
 | 6 | Backend and frontend Dockerfiles, `.dockerignore` files, `frontend/nginx.conf`, `mongo/init/01-create-app-user.js`, `docker-compose.yml`, `docker-compose.override.yml`, root `.env.example` | `docker compose up -d --build` healthy and the end to end checks from the brief, with outputs captured for the test report; browser check at 360, 768, 1024 and 1440 px including CSP | `chore(docker): add images, Nginx and Compose stack` |
 | 7 | `.github/workflows/ci.yml`: lint and test both tiers, build images with version args, push to GHCR on `main` and `v*` tags, disabled placeholder deploy job | `actionlint` (installed locally if available), commands identical to those run locally | `ci: add lint, test, build and publish workflow` |
 | 8 | Root, backend and frontend READMEs, `docs/API.md`, `docs/RUNBOOK.md`, `docs/TEST_REPORT.md`, `docs/HANDOVER.md`, final dash check | Docs reviewed against final code; `grep` for em and en dashes returns nothing | `docs: add API, runbook, test report and handover` |
+
+## 5. Resolution status
+
+Status at the end of phase 8. All findings are fixed; none are deferred.
+
+| ID | Status | Where |
+|---|---|---|
+| F-01 | Not reproduced for `index.html` (doctype was valid); stray `//` removed from `vite.config.js` | `e9ef352` |
+| F-02 | Fixed: PNG favicon type, apple touch icon, title "FormFlow: Contact us", description, theme colour | `e9ef352` |
+| F-03 | Fixed: field is `message` everywhere | `e9ef352` |
+| F-04 | Fixed: form posts to `/api/submissions`; success only on 201; console logging removed | `e9ef352` |
+| F-05 | Fixed: validation mirroring the backend, loading state, duplicate submit guard, error states | `e9ef352` |
+| F-06 | Fixed: `aria-live` status, `aria-invalid`, `aria-describedby`, header with `<h1>` | `e9ef352` |
+| F-07 | Fixed: visible focus outline, 4.8:1 input borders, disabled style, reduced motion | `e9ef352` |
+| F-08 | Fixed: branding header, introduction, footer with release version | `e9ef352` |
+| F-09 | Fixed: global styles in `index.css`; duplicate logo removed | `e9ef352` |
+| F-10 | Fixed: frontend README rewritten | phase 8 commit |
+| F-11 | Fixed: stray root lockfile removed | `5d9f3c4` |
+| F-12 | Fixed: devtools option and the three `@vitejs/devtools*` packages removed | `e9ef352` |
+| F-13 | Fixed: uncommitted change discarded with owner approval; lockfile regenerated; Alpine (musl) build verified in Docker | `e9ef352`, `21bd8a6` |
+| F-14 | Fixed: root `.gitignore` ignores `.env` and `.env.*` except `.env.example` | `5d9f3c4` |
+| F-15 | Fixed: Vite dev and preview proxy for `/api` | `e9ef352` |
+| F-16 | Fixed: Vitest and Testing Library tests, `engines` field | `e9ef352` |
+| F-17 | Fixed: backend API with all required routes | `a5c7422`, `1b9af4f`, `80a3562` |
+| F-18 | Fixed: MongoDB with validator, migrations, volume, least privilege users | `1b9af4f`, `21bd8a6` |
+| F-19 | Fixed: Dockerfiles, Nginx config, Compose files | `21bd8a6` |
+| F-20 | Fixed: validated configuration and `.env.example` files | `a5c7422`, `21bd8a6` |
+| F-21 | Fixed: CI workflow with traceable image builds | `3bb1cb9` |
+| F-22 | Fixed: README, API, runbook, test report, handover | phase 8 commit |
+

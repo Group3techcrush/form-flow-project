@@ -3,15 +3,15 @@
 :root {
   --color-bg: #f4f6f8;
   --color-surface: #ffffff;
-  --color-text: #1a202c; /* 15.4:1 on white */
-  --color-muted: #4b5563; /* 7.6:1 on white */
-  --color-border: #6b7280; /* 4.8:1 on white, input boundaries */
+  --color-text: #1a202c; /* 16.3:1 on white */
+  --color-muted: #4b5563; /* 7.6:1 on white, 7.0:1 on the page background */
+  --color-border: #6b7280; /* 4.8:1 on white, input boundaries (3:1 needed) */
   --color-primary: #1d4ed8; /* 6.7:1 with white text */
   --color-primary-hover: #1e40af;
   --color-focus: #1d4ed8;
-  --color-error: #b91c1c; /* 6.5:1 on white */
+  --color-error: #b91c1c; /* 6.5:1 on white, 5.9:1 on its background */
   --color-error-bg: #fef2f2;
-  --color-success: #065f46; /* 7.4:1 on its background */
+  --color-success: #065f46; /* 7.3:1 on its background */
   --color-success-bg: #ecfdf5;
 
   --radius: 10px;
