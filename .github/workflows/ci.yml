@@ -1,0 +1,206 @@
+# FormFlow CI: lint and test both tiers, smoke test the Compose stack, build
+# images with release metadata, and publish them to GHCR from main and v* tags.
+# Ready for review and adoption by Group 3 (Docker integration) and Group 4 (CI/CD, VM deploy).
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+# Least privilege by default; jobs that publish raise their own permissions.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  NODE_VERSION: '26'
+
+jobs:
+  backend:
+    name: Backend (lint, test, audit)
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      # Integration tests use mongodb-memory-server (real mongod 8.0.38, downloaded on first use).
+      - run: npm run test:coverage
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=high
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: backend-coverage
+          path: backend/coverage/
+          retention-days: 14
+
+  frontend:
+    name: Frontend (lint, test, build)
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=high
+
+  compose-smoke:
+    name: Compose stack smoke test
+    runs-on: ubuntu-24.04
+    needs: [backend, frontend]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Create a throwaway .env with random credentials
+        run: |
+          cp .env.example .env
+          sed -i \
+            -e "s/^MONGO_ROOT_PASSWORD=.*/MONGO_ROOT_PASSWORD=$(openssl rand -hex 16)/" \
+            -e "s/^MONGO_APP_PASSWORD=.*/MONGO_APP_PASSWORD=$(openssl rand -hex 16)/" \
+            -e "s/^MONGO_MIGRATE_PASSWORD=.*/MONGO_MIGRATE_PASSWORD=$(openssl rand -hex 16)/" \
+            -e "s/^GIT_SHA=.*/GIT_SHA=${GITHUB_SHA}/" \
+            .env
+      - name: Start the production compose file
+        run: docker compose -f docker-compose.yml up -d --build
+      - name: Wait for the API through Nginx
+        run: |
+          for i in $(seq 1 60); do
+            if curl -fsS http://localhost/api/health; then echo; exit 0; fi
+            sleep 2
+          done
+          docker compose -f docker-compose.yml ps -a
+          docker compose -f docker-compose.yml logs
+          exit 1
+      - name: End to end checks
+        run: |
+          set -euo pipefail
+          curl -fsS http://localhost/ | grep -q '<div id="root">'
+          curl -fsS http://localhost/api/version | grep -q "\"commit\":\"${GITHUB_SHA}\""
+          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://localhost/api/submissions \
+            -H 'Content-Type: application/json' \
+            -d '{"name":"CI Bot","email":"ci@example.com","message":"Smoke test from GitHub Actions."}')
+          test "$code" = 201
+          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://localhost/api/submissions \
+            -H 'Content-Type: application/json' -d '{"name":"","email":"bad"}')
+          test "$code" = 400
+          test "$(docker inspect -f '{{.State.ExitCode}}' formflow-migrate-1)" = 0
+      - name: Logs on failure
+        if: failure()
+        run: docker compose -f docker-compose.yml logs
+      # The runner is discarded after the job; no volume cleanup needed (and never "down -v").
+      - name: Stop
+        if: always()
+        run: docker compose -f docker-compose.yml down
+
+  images:
+    name: Build and publish images
+    runs-on: ubuntu-24.04
+    needs: [backend, frontend]
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [backend, frontend]
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Release metadata
+        id: release
+        run: |
+          short_sha="${GITHUB_SHA::7}"
+          pkg_version=$(node -p "require('./${{ matrix.service }}/package.json').version")
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            version="${GITHUB_REF_NAME#v}"
+          elif [[ "${GITHUB_EVENT_NAME}" == "pull_request" ]]; then
+            version="${pkg_version}-pr.${{ github.event.number }}.${short_sha}"
+          else
+            version="${pkg_version}-${GITHUB_REF_NAME//\//-}.${short_sha}"
+          fi
+          {
+            echo "version=${version}"
+            echo "build_time=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/formflow-${{ matrix.service }}"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Image tags
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ steps.release.outputs.image }}
+          tags: |
+            type=sha,prefix=sha-,format=short
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=main,enable={{is_default_branch}}
+
+      - name: Log in to GHCR
+        if: github.event_name == 'push'
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build (and push on main and tags)
+        uses: docker/build-push-action@v7
+        with:
+          context: ./${{ matrix.service }}
+          push: ${{ github.event_name == 'push' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            APP_VERSION=${{ steps.release.outputs.version }}
+            GIT_SHA=${{ github.sha }}
+            BUILD_TIME=${{ steps.release.outputs.build_time }}
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+
+  # Placeholder for Group 4. Disabled: no real hosts, users or keys live in this repository.
+  # Intended flow (see docs/RUNBOOK.md, "Deploy by tag" and "Roll back by tag"):
+  #   1. Add a GitHub Environment "production" with required reviewers and these secrets:
+  #      DEPLOY_HOST, DEPLOY_USER, DEPLOY_SSH_KEY, DEPLOY_KNOWN_HOSTS.
+  #   2. On the VM (in the deploy directory, which holds docker-compose.yml and .env):
+  #        export IMAGE_TAG=sha-<short sha>            # or the version tag, for example 1.2.0
+  #        docker compose -f docker-compose.yml pull
+  #        docker compose -f docker-compose.yml run --rm migrate
+  #        docker compose -f docker-compose.yml up -d --remove-orphans
+  #        curl -fsS http://localhost/api/version      # confirm the commit
+  #   3. Rollback: rerun with the previous IMAGE_TAG. Never "down -v"; the mongo_data volume is kept.
+  deploy:
+    name: Deploy to VM (placeholder, disabled)
+    if: ${{ false }}
+    runs-on: ubuntu-24.04
+    needs: [compose-smoke, images]
+    environment: production
+    permissions:
+      contents: read
+    steps:
+      - name: Not implemented
+        run: echo "Group 4 implements the SSH deploy here. See the comments above and docs/RUNBOOK.md."
