@@ -10,8 +10,9 @@ export const SUBMISSIONS_COLLECTION = 'submissions';
 /**
  * Mongoose schema: the application layer of defence in depth. The collection
  * also has a server side $jsonSchema validator (migration 001).
- * Index definitions mirror migration 001 (same keys and names). They are only
- * built automatically outside production; in production migrations own them.
+ * Index definitions mirror migration 001 (same keys and names) for
+ * documentation and a parity test. They are never built by Mongoose
+ * (autoIndex is off); migrations own all indexes.
  */
 export const submissionSchema = new mongoose.Schema(
   {

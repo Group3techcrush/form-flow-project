@@ -97,6 +97,20 @@ function buildMongoUri(env, issues) {
   return `mongodb://${user}:${pass}@${hostPart}/${env.MONGO_DB}?authSource=${authSource}`;
 }
 
+/**
+ * Database name from a mongodb:// URI path, if any. Mongoose's `dbName` option
+ * overrides the URI, so it must agree with the URI when one is given.
+ */
+export function dbNameFromUri(uri) {
+  const match = /^mongodb(?:\+srv)?:\/\/[^/?]+\/([^?]*)/.exec(uri);
+  if (!match || !match[1]) return undefined;
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return undefined;
+  }
+}
+
 function parseOrigins(raw) {
   if (!raw) return [];
   return raw
@@ -134,7 +148,7 @@ export function loadConfig(source = process.env) {
     logLevel: env.LOG_LEVEL ?? defaultLevel,
     mongo: Object.freeze({
       uri: mongoUri,
-      dbName: env.MONGO_DB,
+      dbName: (env.MONGODB_URI && dbNameFromUri(env.MONGODB_URI)) || env.MONGO_DB,
       serverSelectionTimeoutMS: env.MONGO_SERVER_SELECTION_TIMEOUT_MS,
     }),
     release: Object.freeze({

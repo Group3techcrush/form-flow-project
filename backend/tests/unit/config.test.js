@@ -48,6 +48,17 @@ describe('loadConfig', () => {
   });
 
   it.each([
+    ['mongodb://u:p@h:27017/fromuri?authSource=admin', 'fromuri'],
+    ['mongodb://h1:1,h2:2/multi?replicaSet=rs0', 'multi'],
+    ['mongodb+srv://cluster.example.net/srvdb', 'srvdb'],
+    ['mongodb://h:1/', 'formflow'],
+    ['mongodb://h:1', 'formflow'],
+    ['mongodb://h:1/?authSource=x', 'formflow'],
+  ])('takes the database name from MONGODB_URI %s', (uri, expected) => {
+    expect(loadConfig({ MONGODB_URI: uri }).mongo.dbName).toBe(expected);
+  });
+
+  it.each([
     [{ PORT: 'abc' }, 'PORT'],
     [{ PORT: '70000' }, 'PORT'],
     [{ NODE_ENV: 'staging' }, 'NODE_ENV'],

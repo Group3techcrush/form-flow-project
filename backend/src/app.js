@@ -2,7 +2,9 @@ import express from 'express';
 import { pinoHttp } from 'pino-http';
 import { errorHandler } from './middleware/errorHandler.js';
 import { notFound } from './middleware/notFound.js';
+import { createSubmissionLimiter } from './middleware/rateLimit.js';
 import { requestId } from './middleware/requestId.js';
+import { devCors, securityHeaders } from './middleware/security.js';
 import { createApiRouter } from './routes/index.js';
 
 /**
@@ -43,7 +45,12 @@ export function createApp({ config, logger, db }) {
     }),
   );
 
-  app.use('/api', createApiRouter({ config, db }));
+  app.use(securityHeaders());
+  const corsMiddleware = devCors(config);
+  if (corsMiddleware) app.use('/api', corsMiddleware);
+
+  const submissionLimiter = createSubmissionLimiter(config.rateLimit);
+  app.use('/api', createApiRouter({ config, db, submissionLimiter }));
 
   app.use(notFound);
   app.use(errorHandler);

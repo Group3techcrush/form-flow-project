@@ -38,10 +38,16 @@ export const indexes = [
 
 /** @param {import('mongodb').Db} db */
 export async function up(db) {
-  const [existing] = await db.listCollections({ name: COLLECTION }).toArray();
+  let [existing] = await db.listCollections({ name: COLLECTION }).toArray();
   if (!existing) {
-    await db.createCollection(COLLECTION, { validator, ...VALIDATION_OPTIONS });
-  } else {
+    try {
+      await db.createCollection(COLLECTION, { validator, ...VALIDATION_OPTIONS });
+    } catch (err) {
+      if (err?.code !== 48) throw err; // NamespaceExists: created concurrently, apply validator below
+      [existing] = await db.listCollections({ name: COLLECTION }).toArray();
+    }
+  }
+  if (existing) {
     const opts = existing.options ?? {};
     const same =
       JSON.stringify(opts.validator) === JSON.stringify(validator) &&

@@ -17,15 +17,16 @@ export const REDACT_PATHS = [
   '*.uri',
 ];
 
-export function createLogger({ level = 'info', pretty = false } = {}) {
-  return pino({
+export function createLogger({ level = 'info', pretty = false, destination } = {}) {
+  const options = {
     level,
     base: { service: 'formflow-backend' },
     timestamp: pino.stdTimeFunctions.isoTime,
     redact: { paths: REDACT_PATHS, remove: true },
     // pino-pretty is a dev dependency, only used in development.
-    transport: pretty ? { target: 'pino-pretty', options: { singleLine: true } } : undefined,
-  });
+    transport: pretty && !destination ? { target: 'pino-pretty', options: { singleLine: true } } : undefined,
+  };
+  return destination ? pino(options, destination) : pino(options);
 }
 
 /**

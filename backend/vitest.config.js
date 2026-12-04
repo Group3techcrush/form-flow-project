@@ -10,7 +10,8 @@ export default defineConfig({
     coverage: {
       provider: 'v8',
       include: ['src/**/*.js', 'migrations/**/*.js'],
-      exclude: ['src/server.js'],
+      // Process entry points are tested by spawning them (server.test.js, migrateCli.test.js).
+      exclude: ['src/server.js', 'src/migrate.js'],
       reporter: ['text', 'html', 'json-summary'],
     },
   },

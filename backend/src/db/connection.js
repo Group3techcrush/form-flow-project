@@ -31,7 +31,7 @@ export function createDatabase({ config, logger, retry = {} }) {
     dbName: config.mongo.dbName,
     appName: 'formflow-backend',
     bufferCommands: false, // fail fast instead of queueing while disconnected
-    autoIndex: !config.isProduction, // production indexes come from migrations only
+    autoIndex: false, // indexes come from migrations only, in every environment (DECISIONS D-19)
     autoCreate: false, // the collection (with its validator) is created by migration 001
     serverSelectionTimeoutMS: config.mongo.serverSelectionTimeoutMS,
     connectTimeoutMS: 5000,

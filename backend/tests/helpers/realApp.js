@@ -17,9 +17,11 @@ export async function startMongo(opts) {
  * @param {object} [p.env]        extra env overrides
  * @param {boolean} [p.migrate]   run migrations after connecting (default true)
  */
-export async function buildRealApp({ uri, env = {}, migrate = true, connect = true }) {
+export async function buildRealApp({ uri, env = {}, migrate = true, connect = true, logDestination }) {
   const config = buildTestConfig({ MONGODB_URI: uri, MONGO_SERVER_SELECTION_TIMEOUT_MS: '1000', ...env });
-  const logger = createLogger({ level: 'silent' });
+  const logger = logDestination
+    ? createLogger({ level: 'trace', destination: logDestination })
+    : createLogger({ level: 'silent' });
   const db = createDatabase({ config, logger, retry: { baseMs: 50, maxMs: 200 } });
   if (connect) {
     await db.connectWithRetry();

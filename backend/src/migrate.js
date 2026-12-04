@@ -19,7 +19,7 @@ try {
 }
 
 const logger = createLogger({ level: config.logLevel, pretty: config.isDevelopment }).child({ task: 'migrate' });
-const db = createDatabase({ config, logger, retry: { maxAttempts: 8 } });
+const db = createDatabase({ config, logger, retry: { maxAttempts: 8, maxMs: 5000 } }); // about 10 to 20 s in total
 
 let exitCode = 0;
 try {
