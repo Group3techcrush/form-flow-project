@@ -1,0 +1,127 @@
+# FormFlow production shaped stack: frontend (Nginx) -> backend (Express) -> MongoDB.
+# Only the frontend publishes a port. The database network is internal.
+#
+# Deploy on a server with this file only (skip the local dev override):
+#   docker compose -f docker-compose.yml up -d
+# NEVER run "docker compose down -v": it deletes the mongo_data volume (all submissions).
+
+name: formflow
+
+x-backend-build: &backend-build
+  context: ./backend
+  args:
+    APP_VERSION: ${APP_VERSION:-0.0.0-dev}
+    GIT_SHA: ${GIT_SHA:-unknown}
+    BUILD_TIME: ${BUILD_TIME:-unknown}
+
+x-backend-env: &backend-env
+  NODE_ENV: production
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  MONGO_HOST: mongo
+  MONGO_PORT: "27017"
+  MONGO_DB: ${MONGO_DB:-formflow}
+  MONGO_USER: ${MONGO_APP_USER:?Set MONGO_APP_USER in .env}
+  MONGO_PASSWORD: ${MONGO_APP_PASSWORD:?Set MONGO_APP_PASSWORD in .env}
+
+x-hardening: &hardening
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+
+services:
+  mongo:
+    image: mongo:8.0.38-noble
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USER:?Set MONGO_ROOT_USER in .env}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:?Set MONGO_ROOT_PASSWORD in .env}
+      MONGO_APP_DB: ${MONGO_DB:-formflow}
+      MONGO_APP_USER: ${MONGO_APP_USER:?Set MONGO_APP_USER in .env}
+      MONGO_APP_PASSWORD: ${MONGO_APP_PASSWORD:?Set MONGO_APP_PASSWORD in .env}
+      MONGO_MIGRATE_USER: ${MONGO_MIGRATE_USER:?Set MONGO_MIGRATE_USER in .env}
+      MONGO_MIGRATE_PASSWORD: ${MONGO_MIGRATE_PASSWORD:?Set MONGO_MIGRATE_PASSWORD in .env}
+    volumes:
+      - mongo_data:/data/db
+      - ./mongo/init:/docker-entrypoint-initdb.d:ro
+    networks:
+      - db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+
+  migrate:
+    image: ${BACKEND_IMAGE:-formflow-backend}:${IMAGE_TAG:-local}
+    build: *backend-build
+    command: ["node", "src/migrate.js"]
+    environment:
+      <<: *backend-env
+      # Migrations run as a separate user with dbAdmin (needed for collMod);
+      # the API itself only ever has readWrite.
+      MONGO_USER: ${MONGO_MIGRATE_USER:?Set MONGO_MIGRATE_USER in .env}
+      MONGO_PASSWORD: ${MONGO_MIGRATE_PASSWORD:?Set MONGO_MIGRATE_PASSWORD in .env}
+    depends_on:
+      mongo:
+        condition: service_healthy
+    networks:
+      - db
+    restart: "no"
+    read_only: true
+    <<: *hardening
+
+  backend:
+    image: ${BACKEND_IMAGE:-formflow-backend}:${IMAGE_TAG:-local}
+    build: *backend-build
+    init: true
+    restart: unless-stopped
+    environment:
+      <<: *backend-env
+      RATE_LIMIT_WINDOW_MS: ${RATE_LIMIT_WINDOW_MS:-60000}
+      RATE_LIMIT_MAX: ${RATE_LIMIT_MAX:-10}
+      TRUST_PROXY: ${TRUST_PROXY:-1}
+    depends_on:
+      mongo:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    networks:
+      - db
+      - web
+    read_only: true
+    tmpfs:
+      - /tmp
+    stop_grace_period: 15s
+    <<: *hardening
+
+  frontend:
+    image: ${FRONTEND_IMAGE:-formflow-frontend}:${IMAGE_TAG:-local}
+    build:
+      context: ./frontend
+      args:
+        APP_VERSION: ${APP_VERSION:-0.0.0-dev}
+        GIT_SHA: ${GIT_SHA:-unknown}
+        BUILD_TIME: ${BUILD_TIME:-unknown}
+    restart: unless-stopped
+    ports:
+      - "${HTTP_PORT:-80}:8080"
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - web
+    read_only: true
+    tmpfs:
+      - /tmp
+    <<: *hardening
+
+volumes:
+  mongo_data:
+
+networks:
+  # No external connectivity: only the backend and migrate can reach MongoDB.
+  db:
+    internal: true
+  web: {}

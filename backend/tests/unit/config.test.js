@@ -14,6 +14,7 @@ describe('loadConfig', () => {
     expect(c.release).toEqual({ version: '0.0.0-dev', commit: 'unknown', buildTime: 'unknown' });
     expect(c.rateLimit).toEqual({ windowMs: 60000, max: 10 });
     expect(c.logLevel).toBe('info');
+    expect(c.trustProxy).toBe(1);
   });
 
   it('treats empty strings (as passed by Compose) as unset', () => {
@@ -70,6 +71,7 @@ describe('loadConfig', () => {
     [{ MONGO_USER: 'u', MONGO_PASSWORD_FILE: '/nonexistent/file' }, 'MONGO_PASSWORD_FILE'],
     [{ CORS_ORIGINS: 'not a url' }, 'CORS_ORIGINS'],
     [{ RATE_LIMIT_MAX: '0' }, 'RATE_LIMIT_MAX'],
+    [{ TRUST_PROXY: 'true' }, 'TRUST_PROXY'],
   ])('rejects invalid config %j', (env, mention) => {
     expect(() => loadConfig(env)).toThrow(ConfigError);
     expect(() => loadConfig(env)).toThrow(mention);

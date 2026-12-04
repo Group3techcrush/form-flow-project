@@ -1,0 +1,23 @@
+# LOCAL DEVELOPMENT ONLY. Docker Compose loads this file automatically when it
+# sits next to docker-compose.yml. Servers must deploy with
+# "docker compose -f docker-compose.yml ..." so this file is ignored.
+#
+# Publishes MongoDB and the backend on the loopback interface only, so local
+# tools (mongosh, Compass, curl, the Vite dev server) can reach them.
+
+services:
+  mongo:
+    ports:
+      - "127.0.0.1:27017:27017"
+    networks:
+      - db
+      - devhost
+
+  backend:
+    ports:
+      - "127.0.0.1:3000:3000"
+
+networks:
+  # The db network is internal (no published ports work on it), so MongoDB
+  # joins this extra network in development to make the loopback port work.
+  devhost: {}

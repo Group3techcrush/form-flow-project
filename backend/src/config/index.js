@@ -60,6 +60,8 @@ const envSchema = z.object({
   RATE_LIMIT_MAX: withDefault(intInRange(1, 100000), 10),
   CORS_ORIGINS: optionalString,
   SHUTDOWN_TIMEOUT_MS: withDefault(intInRange(0, 120000), 10000),
+  // Number of reverse proxies in front of the API (Nginx = 1). Used for client IPs and rate limiting.
+  TRUST_PROXY: withDefault(intInRange(0, 10), 1),
 });
 
 function readSecretFile(path, issues, name) {
@@ -159,5 +161,6 @@ export function loadConfig(source = process.env) {
     rateLimit: Object.freeze({ windowMs: env.RATE_LIMIT_WINDOW_MS, max: env.RATE_LIMIT_MAX }),
     corsOrigins: Object.freeze(corsOrigins),
     shutdownTimeoutMs: env.SHUTDOWN_TIMEOUT_MS,
+    trustProxy: env.TRUST_PROXY,
   });
 }

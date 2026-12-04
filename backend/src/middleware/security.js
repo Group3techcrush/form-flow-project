@@ -8,7 +8,8 @@ import helmet from 'helmet';
  */
 export function securityHeaders() {
   return helmet({
-    contentSecurityPolicy: { directives: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] } },
+    // JSON only: nothing may be loaded or framed. useDefaults off so no HTML oriented directives are added.
+    contentSecurityPolicy: { useDefaults: false, directives: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] } },
     strictTransportSecurity: false,
     crossOriginResourcePolicy: { policy: 'same-origin' },
   });

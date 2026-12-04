@@ -20,7 +20,7 @@ export function createApp({ config, logger, db }) {
   const app = express();
 
   app.disable('x-powered-by');
-  app.set('trust proxy', 1); // Nginx is the single proxy in front of the API.
+  app.set('trust proxy', config.trustProxy); // hops of reverse proxies (Nginx = 1)
   app.set('json spaces', 0);
 
   app.use(requestId());
