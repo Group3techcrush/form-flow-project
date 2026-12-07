@@ -4,10 +4,11 @@ import { z } from 'zod';
 /**
  * Environment configuration, validated once at startup.
  *
- * Database connection: either MONGODB_URI (full URI, used by tests and local
- * development) or the component variables MONGO_HOST, MONGO_PORT, MONGO_DB,
- * MONGO_USER and MONGO_PASSWORD (or MONGO_PASSWORD_FILE for Docker secrets).
- * Credentials are URL encoded when the URI is built.
+ * Database connection: either DATABASE_URL (full postgres:// URL, used by
+ * tests and local development) or the component variables DB_HOST, DB_PORT,
+ * DB_NAME, DB_USER and DB_PASSWORD (or DB_PASSWORD_FILE for Docker secrets).
+ * Components are passed to the driver as separate fields, so passwords need
+ * no URL encoding.
  */
 
 export class ConfigError extends Error {
@@ -37,20 +38,24 @@ const envSchema = z.object({
     z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).optional(),
   ),
 
-  MONGODB_URI: optionalString.pipe(
+  DATABASE_URL: optionalString.pipe(
     z
       .string()
-      .regex(/^mongodb(\+srv)?:\/\//, 'must start with mongodb:// or mongodb+srv://')
+      .regex(/^postgres(ql)?:\/\//, 'must start with postgres:// or postgresql://')
       .optional(),
   ),
-  MONGO_HOST: withDefault(z.string().trim().min(1), 'localhost'),
-  MONGO_PORT: withDefault(intInRange(1, 65535), 27017),
-  MONGO_DB: withDefault(z.string().trim().regex(/^[A-Za-z0-9_-]{1,63}$/, 'must be a valid database name'), 'formflow'),
-  MONGO_USER: optionalString,
-  MONGO_PASSWORD: optionalString,
-  MONGO_PASSWORD_FILE: optionalString,
-  MONGO_AUTH_SOURCE: optionalString,
-  MONGO_SERVER_SELECTION_TIMEOUT_MS: withDefault(intInRange(100, 60000), 2000),
+  DB_HOST: withDefault(z.string().trim().min(1), 'localhost'),
+  DB_PORT: withDefault(intInRange(1, 65535), 5432),
+  DB_NAME: withDefault(z.string().trim().regex(/^[A-Za-z0-9_-]{1,63}$/, 'must be a valid database name'), 'formflow'),
+  DB_USER: optionalString,
+  DB_PASSWORD: optionalString,
+  DB_PASSWORD_FILE: optionalString,
+  // TLS to the database: off inside the private Docker network, on (with certificate checks) for managed databases.
+  DB_SSL: withDefault(z.enum(['false', 'true']), 'false'),
+  // How long a query waits for a connection to the server before failing with 503.
+  DB_CONNECT_TIMEOUT_MS: withDefault(intInRange(100, 60000), 2000),
+  DB_STATEMENT_TIMEOUT_MS: withDefault(intInRange(100, 600000), 10000),
+  DB_POOL_MAX: withDefault(intInRange(1, 100), 10),
 
   APP_VERSION: withDefault(z.string().trim().max(64), '0.0.0-dev'),
   GIT_SHA: withDefault(z.string().trim().max(64), 'unknown'),
@@ -62,6 +67,13 @@ const envSchema = z.object({
   SHUTDOWN_TIMEOUT_MS: withDefault(intInRange(0, 120000), 10000),
   // Number of reverse proxies in front of the API (Nginx = 1). Used for client IPs and rate limiting.
   TRUST_PROXY: withDefault(intInRange(0, 10), 1),
+
+  // Admin console (DECISIONS D-22 to D-26).
+  SESSION_TTL_HOURS: withDefault(intInRange(1, 168), 8),
+  // auto: Secure cookie only when the request arrived over HTTPS (X-Forwarded-Proto via trust proxy).
+  SESSION_COOKIE_SECURE: withDefault(z.enum(['auto', 'true', 'false']), 'auto'),
+  LOGIN_RATE_LIMIT_WINDOW_MS: withDefault(intInRange(1000, 86_400_000), 900_000),
+  LOGIN_RATE_LIMIT_MAX: withDefault(intInRange(1, 100000), 10),
 });
 
 function readSecretFile(path, issues, name) {
@@ -73,44 +85,45 @@ function readSecretFile(path, issues, name) {
   }
 }
 
-function buildMongoUri(env, issues) {
-  if (env.MONGODB_URI) return env.MONGODB_URI;
-
-  let password = env.MONGO_PASSWORD;
-  if (!password && env.MONGO_PASSWORD_FILE) {
-    password = readSecretFile(env.MONGO_PASSWORD_FILE, issues, 'MONGO_PASSWORD_FILE');
-  }
-
-  const hostPart = `${env.MONGO_HOST}:${env.MONGO_PORT}`;
-  if (!env.MONGO_USER) {
-    if (password) issues.push('MONGO_PASSWORD is set but MONGO_USER is missing');
-    if (env.NODE_ENV === 'production') {
-      issues.push('MONGO_USER and MONGO_PASSWORD (or MONGODB_URI) are required in production');
-    }
-    return `mongodb://${hostPart}/${env.MONGO_DB}`;
-  }
-  if (!password) {
-    issues.push('MONGO_PASSWORD or MONGO_PASSWORD_FILE is required when MONGO_USER is set');
-    return undefined;
-  }
-  const user = encodeURIComponent(env.MONGO_USER);
-  const pass = encodeURIComponent(password);
-  const authSource = encodeURIComponent(env.MONGO_AUTH_SOURCE ?? env.MONGO_DB);
-  return `mongodb://${user}:${pass}@${hostPart}/${env.MONGO_DB}?authSource=${authSource}`;
-}
-
-/**
- * Database name from a mongodb:// URI path, if any. Mongoose's `dbName` option
- * overrides the URI, so it must agree with the URI when one is given.
- */
-export function dbNameFromUri(uri) {
-  const match = /^mongodb(?:\+srv)?:\/\/[^/?]+\/([^?]*)/.exec(uri);
-  if (!match || !match[1]) return undefined;
+/** Database name from a postgres:// URL path, if any. */
+export function dbNameFromUrl(url) {
   try {
-    return decodeURIComponent(match[1]);
+    const name = decodeURIComponent(new URL(url).pathname.slice(1));
+    return name || undefined;
   } catch {
     return undefined;
   }
+}
+
+function buildDatabaseConfig(env, issues) {
+  const common = {
+    ssl: env.DB_SSL === 'true' ? { rejectUnauthorized: true } : false,
+    connectionTimeoutMillis: env.DB_CONNECT_TIMEOUT_MS,
+    statementTimeoutMs: env.DB_STATEMENT_TIMEOUT_MS,
+    max: env.DB_POOL_MAX,
+  };
+  if (env.DATABASE_URL) {
+    return { ...common, connectionString: env.DATABASE_URL, database: dbNameFromUrl(env.DATABASE_URL) ?? env.DB_NAME };
+  }
+
+  let password = env.DB_PASSWORD;
+  if (!password && env.DB_PASSWORD_FILE) {
+    password = readSecretFile(env.DB_PASSWORD_FILE, issues, 'DB_PASSWORD_FILE');
+  }
+  if (!env.DB_USER) {
+    if (password) issues.push('DB_PASSWORD is set but DB_USER is missing');
+    if (env.NODE_ENV === 'production') issues.push('DB_USER and DB_PASSWORD (or DATABASE_URL) are required in production');
+  } else if (!password) {
+    issues.push('DB_PASSWORD or DB_PASSWORD_FILE is required when DB_USER is set');
+  }
+  return {
+    ...common,
+    host: env.DB_HOST,
+    port: env.DB_PORT,
+    database: env.DB_NAME,
+    user: env.DB_USER,
+    password,
+  };
 }
 
 function parseOrigins(raw) {
@@ -132,7 +145,7 @@ export function loadConfig(source = process.env) {
   }
   const env = parsed.data;
   const issues = [];
-  const mongoUri = buildMongoUri(env, issues);
+  const database = buildDatabaseConfig(env, issues);
   const corsOrigins = parseOrigins(env.CORS_ORIGINS);
   for (const origin of corsOrigins) {
     if (!/^https?:\/\/[^/\s]+$/.test(origin)) issues.push(`CORS_ORIGINS: "${origin}" is not an origin like http://host:port`);
@@ -148,11 +161,7 @@ export function loadConfig(source = process.env) {
     port: env.PORT,
     host: env.HOST,
     logLevel: env.LOG_LEVEL ?? defaultLevel,
-    mongo: Object.freeze({
-      uri: mongoUri,
-      dbName: (env.MONGODB_URI && dbNameFromUri(env.MONGODB_URI)) || env.MONGO_DB,
-      serverSelectionTimeoutMS: env.MONGO_SERVER_SELECTION_TIMEOUT_MS,
-    }),
+    database: Object.freeze(database),
     release: Object.freeze({
       version: env.APP_VERSION,
       commit: env.GIT_SHA,
@@ -162,5 +171,10 @@ export function loadConfig(source = process.env) {
     corsOrigins: Object.freeze(corsOrigins),
     shutdownTimeoutMs: env.SHUTDOWN_TIMEOUT_MS,
     trustProxy: env.TRUST_PROXY,
+    admin: Object.freeze({
+      sessionTtlMs: env.SESSION_TTL_HOURS * 3_600_000,
+      cookieSecure: env.SESSION_COOKIE_SECURE,
+      loginRateLimit: Object.freeze({ windowMs: env.LOGIN_RATE_LIMIT_WINDOW_MS, max: env.LOGIN_RATE_LIMIT_MAX }),
+    }),
   });
 }

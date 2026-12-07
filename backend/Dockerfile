@@ -12,7 +12,7 @@ ARG APP_VERSION=0.0.0-dev
 ARG GIT_SHA=unknown
 ARG BUILD_TIME=unknown
 LABEL org.opencontainers.image.title="formflow-backend" \
-      org.opencontainers.image.description="FormFlow REST API (Express, MongoDB)" \
+      org.opencontainers.image.description="FormFlow REST API (Express, PostgreSQL)" \
       org.opencontainers.image.version="${APP_VERSION}" \
       org.opencontainers.image.revision="${GIT_SHA}" \
       org.opencontainers.image.created="${BUILD_TIME}"
@@ -30,6 +30,8 @@ COPY --from=deps /app/node_modules ./node_modules
 COPY package.json ./
 COPY src ./src
 COPY migrations ./migrations
+# One time tools, such as the MongoDB to PostgreSQL import (docs/RUNBOOK.md).
+COPY scripts ./scripts
 
 USER node
 EXPOSE 3000

@@ -10,7 +10,7 @@ afterAll(() => children.forEach((c) => c.exitCode === null && c.kill('SIGKILL'))
 
 function startServer(env) {
   const child = spawn(process.execPath, [SERVER], {
-    env: { PATH: process.env.PATH, NODE_ENV: 'production', LOG_LEVEL: 'info', MONGODB_URI: 'mongodb://127.0.0.1:1/formflow', ...env },
+    env: { PATH: process.env.PATH, NODE_ENV: 'production', LOG_LEVEL: 'info', DATABASE_URL: 'postgres://formflow_app:HiddenDbPw@127.0.0.1:1/formflow', ...env },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   children.push(child);
@@ -40,7 +40,7 @@ async function freePort() {
 
 describe('server process', () => {
   it('exits 1 with a clear message on invalid configuration', async () => {
-    const { child, output } = startServer({ PORT: 'not-a-port', MONGO_PASSWORD: 'HiddenValue' });
+    const { child, output } = startServer({ PORT: 'not-a-port', DB_PASSWORD: 'HiddenValue' });
     const [code] = await once(child, 'exit');
     expect(code).toBe(1);
     expect(output()).toContain('Invalid configuration');
@@ -55,6 +55,7 @@ describe('server process', () => {
     const [code] = await once(child, 'exit');
     expect(code).toBe(0);
     expect(output()).toContain('shutdown complete');
-    expect(output()).not.toContain('mongodb://');
+    expect(output()).not.toContain('postgres://');
+    expect(output()).not.toContain('HiddenDbPw');
   });
 });

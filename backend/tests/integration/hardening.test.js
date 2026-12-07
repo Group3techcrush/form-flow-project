@@ -2,9 +2,10 @@ import { Writable } from 'node:stream';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { buildAppWithFakeDb } from '../helpers/testApp.js';
-import { VALID, buildRealApp, startMongo } from '../helpers/realApp.js';
+import { VALID, buildRealApp, startPostgres } from '../helpers/realApp.js';
 
-let mongo;
+let pg;
+let url;
 let ctx;
 const logLines = [];
 const logSink = new Writable({
@@ -14,18 +15,19 @@ const logSink = new Writable({
   },
 });
 const post = (app, body) => request(app).post('/api/submissions').set('Content-Type', 'application/json').send(body);
-const count = () => ctx.db.connection.db.collection('submissions').countDocuments();
+const count = async () => (await ctx.db.pool.query('SELECT count(*)::int AS n FROM submissions')).rows[0].n;
 
 beforeAll(async () => {
-  mongo = await startMongo();
-  ctx = await buildRealApp({ uri: mongo.getUri('formflow'), logDestination: logSink });
+  pg = await startPostgres();
+  url = await pg.createDatabase('formflow');
+  ctx = await buildRealApp({ url, logDestination: logSink });
 });
 afterAll(async () => {
   await ctx?.db.disconnect();
-  await mongo?.stop();
+  await pg?.destroy();
 });
 beforeEach(async () => {
-  await ctx.db.connection.db.collection('submissions').deleteMany({});
+  await ctx.db.pool.query('TRUNCATE submissions');
 });
 
 describe('operator injection', () => {
@@ -128,7 +130,7 @@ describe('security headers', () => {
 
 describe('rate limiting', () => {
   it('returns 429 RATE_LIMITED with Retry-After after the threshold', async () => {
-    const limited = await buildRealApp({ uri: mongo.getUri('formflow'), env: { RATE_LIMIT_MAX: '3' }, migrate: false });
+    const limited = await buildRealApp({ url, env: { RATE_LIMIT_MAX: '3' }, migrate: false });
     try {
       for (let i = 0; i < 3; i += 1) {
         const ok = await post(limited.app, VALID);
@@ -147,7 +149,7 @@ describe('rate limiting', () => {
   });
 
   it('keys clients by X-Forwarded-For from the trusted proxy', async () => {
-    const limited = await buildRealApp({ uri: mongo.getUri('formflow'), env: { RATE_LIMIT_MAX: '1' }, migrate: false });
+    const limited = await buildRealApp({ url, env: { RATE_LIMIT_MAX: '1' }, migrate: false });
     try {
       const a1 = await post(limited.app, VALID).set('X-Forwarded-For', '203.0.113.1');
       const a2 = await post(limited.app, VALID).set('X-Forwarded-For', '203.0.113.1');
@@ -163,11 +165,14 @@ describe('no leakage in responses or logs', () => {
   const SECRET = 'S3cretPassw0rd';
 
   it('unexpected errors return a generic 500 without stack, URI or password', async () => {
-    const boom = new Error(`connect failed mongodb://formflow_app:${SECRET}@mongo:27017 at /app/src/x.js:1`);
+    const boom = new Error(`connect failed postgres://formflow_app:${SECRET}@postgres:5432 at /app/src/x.js:1`);
     const { app } = buildAppWithFakeDb({
       extra: {
-        isConnected: () => true,
-        models: { Submission: { create: async () => { throw boom; } } },
+        db: {
+          insert() {
+            throw boom;
+          },
+        },
       },
     });
     const res = await post(app, VALID);
@@ -175,7 +180,7 @@ describe('no leakage in responses or logs', () => {
     expect(res.body).toEqual({
       error: { code: 'INTERNAL_ERROR', message: 'An unexpected error occurred', requestId: res.headers['x-request-id'] },
     });
-    for (const needle of ['stack', 'mongodb://', SECRET, '/app/src']) expect(res.text).not.toContain(needle);
+    for (const needle of ['stack', 'postgres://', SECRET, '/app/src']) expect(res.text).not.toContain(needle);
   });
 
   it('never logs the message body, the email address or the name', async () => {
@@ -188,6 +193,29 @@ describe('no leakage in responses or logs', () => {
     expect(all).toContain('submission stored');
     for (const needle of [unique.name, unique.email, unique.message, 'not-valid', 'Bearer abc.def', 'sid=xyz']) {
       expect(all).not.toContain(needle);
+    }
+  });
+
+  it('logs a failed query by SQLSTATE and constraint only, never its values or the failing row', async () => {
+    // A real database error: a unique index this test adds, hit by the second identical submission.
+    // Drizzle puts the name, email and message in the error (params); PostgreSQL repeats the key in `detail`.
+    await ctx.db.pool.query('CREATE UNIQUE INDEX hardening_email_once ON submissions (email)');
+    try {
+      const unique = { name: 'Quinn Duplicate', email: 'quinn.dup@example.org', message: 'A message that will be sent twice' };
+      expect((await post(ctx.app, unique)).status).toBe(201);
+      logLines.length = 0;
+      const res = await post(ctx.app, unique);
+      expect(res.status).toBe(500);
+      expect(res.body.error.code).toBe('INTERNAL_ERROR');
+      const all = logLines.join('\n');
+      expect(all).toContain('"code":"23505"');
+      expect(all).toContain('"constraint":"hardening_email_once"');
+      for (const needle of [unique.name, unique.email, unique.message, 'Failed query', 'params', 'Key (email)']) {
+        expect(res.text).not.toContain(needle);
+        expect(all).not.toContain(needle);
+      }
+    } finally {
+      await ctx.db.pool.query('DROP INDEX hardening_email_once');
     }
   });
 });

@@ -2,13 +2,14 @@
 # sits next to docker-compose.yml. Servers must deploy with
 # "docker compose -f docker-compose.yml ..." so this file is ignored.
 #
-# Publishes MongoDB and the backend on the loopback interface only, so local
-# tools (mongosh, Compass, curl, the Vite dev server) can reach them.
+# Publishes PostgreSQL and the backend on the loopback interface only, so local
+# tools (psql, a database GUI, curl, the Vite dev server) can reach them.
+# DB_DEV_PORT changes the host port when 5432 is already taken on your machine.
 
 services:
-  mongo:
+  postgres:
     ports:
-      - "127.0.0.1:27017:27017"
+      - "127.0.0.1:${DB_DEV_PORT:-5432}:5432"
     networks:
       - db
       - devhost
@@ -18,6 +19,6 @@ services:
       - "127.0.0.1:3000:3000"
 
 networks:
-  # The db network is internal (no published ports work on it), so MongoDB
+  # The db network is internal (no published ports work on it), so PostgreSQL
   # joins this extra network in development to make the loopback port work.
   devhost: {}

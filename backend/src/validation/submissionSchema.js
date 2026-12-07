@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { SUBMISSION_LIMITS as L } from './submissionLimits.js';
 
 // Missing fields and non string values (including objects such as { "$gt": "" })
-// are rejected here, before anything reaches Mongoose.
+// are rejected here, before anything reaches the database.
 const requiredString = (label) =>
   z.string({
     error: (issue) => (issue.input === undefined ? `${label} is required` : `${label} must be a string`),

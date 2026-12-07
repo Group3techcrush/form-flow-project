@@ -7,7 +7,7 @@ export const TEST_ENV = Object.freeze({
   APP_VERSION: '9.9.9-test',
   GIT_SHA: 'abc1234def',
   BUILD_TIME: '2026-12-03T10:00:00Z',
-  MONGODB_URI: 'mongodb://127.0.0.1:1/formflow_unused',
+  DATABASE_URL: 'postgres://127.0.0.1:1/formflow_unused',
   RATE_LIMIT_MAX: '100000',
 });
 

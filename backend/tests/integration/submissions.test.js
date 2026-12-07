@@ -1,23 +1,23 @@
-import { Types } from 'mongoose';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { VALID, buildRealApp, startMongo } from '../helpers/realApp.js';
+import { UUID_V7, VALID, buildRealApp, startPostgres } from '../helpers/realApp.js';
 
-let mongo;
+let pg;
 let ctx;
 const post = (body) => request(ctx.app).post('/api/submissions').set('Content-Type', 'application/json').send(body);
-const collection = () => ctx.db.connection.db.collection('submissions');
+const sql = (text, values) => ctx.db.pool.query(text, values);
+const count = async () => (await sql('SELECT count(*)::int AS n FROM submissions')).rows[0].n;
 
 beforeAll(async () => {
-  mongo = await startMongo();
-  ctx = await buildRealApp({ uri: mongo.getUri('formflow') });
+  pg = await startPostgres();
+  ctx = await buildRealApp({ url: await pg.createDatabase('formflow') });
 });
 afterAll(async () => {
   await ctx?.db.disconnect();
-  await mongo?.stop();
+  await pg?.destroy();
 });
 beforeEach(async () => {
-  await collection().deleteMany({});
+  await sql('TRUNCATE submissions');
 });
 
 describe('GET /api/health with a real database', () => {
@@ -36,20 +36,27 @@ describe('POST /api/submissions: success', () => {
     expect(res.headers['content-type']).toMatch(/application\/json/);
     expect(Object.keys(res.body).sort()).toEqual(['createdAt', 'email', 'id', 'message', 'name']);
     expect(res.body).toMatchObject({ name: 'John Doe', email: 'john@example.com', message: VALID.message });
-    expect(Types.ObjectId.isValid(res.body.id)).toBe(true);
+    expect(res.body.id).toMatch(UUID_V7);
     expect(res.headers.location).toBe(`/api/submissions/${res.body.id}`);
     expect(res.body.createdAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
-    expect(res.body).not.toHaveProperty('_id');
-    expect(res.body).not.toHaveProperty('__v');
 
-    const stored = await collection().findOne({ _id: new Types.ObjectId(res.body.id) });
-    expect(stored).toMatchObject({ name: 'John Doe', email: 'john@example.com', message: VALID.message, schemaVersion: 1 });
-    expect(stored.createdAt).toBeInstanceOf(Date);
-    expect(stored.updatedAt).toBeInstanceOf(Date);
-    expect(stored).not.toHaveProperty('__v');
+    const { rows } = await sql('SELECT * FROM submissions WHERE id = $1', [res.body.id]);
+    expect(rows).toHaveLength(1);
+    const [stored] = rows;
+    expect(stored).toMatchObject({ name: 'John Doe', email: 'john@example.com', message: VALID.message, schema_version: 1 });
+    expect(stored.created_at.toISOString()).toBe(res.body.createdAt);
+    expect(stored.updated_at).toBeInstanceOf(Date);
+    expect(stored).toMatchObject({ read_at: null, read_by: null });
     expect(Object.keys(stored).sort()).toEqual(
-      ['_id', 'createdAt', 'email', 'message', 'name', 'schemaVersion', 'updatedAt'].sort(),
+      ['created_at', 'email', 'id', 'message', 'name', 'read_at', 'read_by', 'schema_version', 'updated_at'].sort(),
     );
+  });
+
+  it('gives each submission a new, time ordered id', async () => {
+    const first = (await post(VALID)).body.id;
+    const second = (await post(VALID)).body.id;
+    expect(first).not.toBe(second);
+    expect(first < second).toBe(true); // UUID version 7 sorts by creation time
   });
 
   it('accepts values exactly at the limits', async () => {
@@ -59,6 +66,18 @@ describe('POST /api/submissions: success', () => {
       message: 'x'.repeat(2000),
     });
     expect(res.status).toBe(201);
+  });
+
+  it('counts lengths in Unicode characters, in the API and in the database alike', async () => {
+    // zod and PostgreSQL's char_length both count characters: one emoji is one character.
+    const res = await post({ ...VALID, name: '😀😀', message: '😀'.repeat(2000) });
+    expect(res.status).toBe(201);
+    expect(res.body.name).toBe('😀😀');
+    const short = await post({ ...VALID, name: '😀' });
+    expect(short.status).toBe(400);
+    expect(short.body.error.details).toContainEqual({ field: 'name', message: 'Name must be at least 2 characters' });
+    const long = await post({ ...VALID, message: '😀'.repeat(2001) });
+    expect(long.body.error.details).toContainEqual({ field: 'message', message: 'Message must be at most 2000 characters' });
   });
 
   it('accepts a charset parameter on the content type', async () => {
@@ -103,7 +122,7 @@ describe('POST /api/submissions: field validation', () => {
     expect(res.body.error.code).toBe('VALIDATION_ERROR');
     expect(res.body.error.details).toContainEqual({ field, message: expected });
     expect(res.body.error.requestId).toBe(res.headers['x-request-id']);
-    expect(await collection().countDocuments()).toBe(0);
+    expect(await count()).toBe(0);
   });
 
   it('reports every invalid field at once', async () => {
@@ -116,7 +135,7 @@ describe('POST /api/submissions: field validation', () => {
     const res = await post({ ...VALID, isAdmin: true });
     expect(res.status).toBe(400);
     expect(res.body.error.details).toContainEqual({ field: 'isAdmin', message: 'Unknown field' });
-    expect(await collection().countDocuments()).toBe(0);
+    expect(await count()).toBe(0);
   });
 
   it.each([[[]], [[VALID]]])('rejects a JSON array body %j', async (body) => {
@@ -126,14 +145,54 @@ describe('POST /api/submissions: field validation', () => {
   });
 });
 
-describe('POST /api/submissions: server side collection validator (defence in depth)', () => {
-  it('rejects a direct insert that bypasses the application', async () => {
-    const now = new Date();
+describe('submissions table constraints (defence in depth)', () => {
+  const insert = (row) =>
+    sql('INSERT INTO submissions (name, email, message) VALUES ($1, $2, $3)', [row.name, row.email, row.message]);
+  const CHECK_VIOLATION = { code: '23514' };
+
+  it('accepts a valid row inserted directly, at the limits', async () => {
+    await expect(insert({ name: 'Jo', email: `${'a'.repeat(242)}@example.com`, message: 'x'.repeat(2000) })).resolves.toBeTruthy();
+    await expect(insert({ name: '😀😀', email: VALID.email, message: '😀'.repeat(2000) })).resolves.toBeTruthy();
+  });
+
+  it.each([
+    ['name too short', { name: 'X' }],
+    ['name too long', { name: 'n'.repeat(101) }],
+    ['name not trimmed', { name: ' John Doe' }],
+    ['email without @', { email: 'bad' }],
+    ['email in upper case', { email: 'John@Example.com' }],
+    ['email too long', { email: `${'a'.repeat(243)}@example.com` }],
+    ['message too short', { message: 'short' }],
+    ['message too long', { message: 'm'.repeat(2001) }],
+    ['name too short (one emoji)', { name: '😀' }],
+    ['message too long (2001 emoji)', { message: '😀'.repeat(2001) }],
+  ])('rejects a direct insert with %s', async (_label, over) => {
+    await expect(insert({ ...VALID, ...over })).rejects.toMatchObject(CHECK_VIOLATION);
+  });
+
+  it('rejects missing fields, unknown columns and half written read tracking', async () => {
+    await expect(sql('INSERT INTO submissions (name, email) VALUES ($1, $2)', [VALID.name, VALID.email])).rejects.toMatchObject({ code: '23502' });
+    await expect(sql('INSERT INTO submissions (name, email, message, extra) VALUES ($1, $2, $3, 1)', [VALID.name, VALID.email, VALID.message])).rejects.toMatchObject({ code: '42703' });
     await expect(
-      collection().insertOne({ name: 'X', email: 'bad', message: 'short', schemaVersion: 1, createdAt: now, updatedAt: now }),
-    ).rejects.toMatchObject({ code: 121 });
+      sql('INSERT INTO submissions (name, email, message, read_at) VALUES ($1, $2, $3, now())', [VALID.name, VALID.email, VALID.message]),
+    ).rejects.toMatchObject(CHECK_VIOLATION);
     await expect(
-      collection().insertOne({ ...VALID, schemaVersion: 1, createdAt: now, updatedAt: now, extra: 'nope' }),
-    ).rejects.toMatchObject({ code: 121 });
+      sql("INSERT INTO submissions (name, email, message, read_at, read_by) VALUES ($1, $2, $3, now(), '')", [VALID.name, VALID.email, VALID.message]),
+    ).rejects.toMatchObject(CHECK_VIOLATION);
+    expect(await count()).toBe(0);
+  });
+
+  it('the list query is served by the created_at index', async () => {
+    const client = await ctx.db.pool.connect(); // one connection, so the SET applies to the EXPLAIN
+    try {
+      await client.query('SET enable_seqscan = off');
+      for (const order of ['DESC', 'ASC']) {
+        const { rows } = await client.query(`EXPLAIN SELECT * FROM submissions ORDER BY created_at ${order}, id ${order} LIMIT 25`);
+        expect(rows.map((r) => r['QUERY PLAN']).join('\n')).toMatch(/Index Scan( Backward)? using submissions_created_at_id_idx/);
+      }
+    } finally {
+      await client.query('RESET enable_seqscan');
+      client.release();
+    }
   });
 });

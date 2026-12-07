@@ -10,7 +10,8 @@ describe('loadConfig', () => {
     expect(c.env).toBe('development');
     expect(c.port).toBe(3000);
     expect(c.host).toBe('0.0.0.0');
-    expect(c.mongo.uri).toBe('mongodb://localhost:27017/formflow');
+    expect(c.database).toMatchObject({ host: 'localhost', port: 5432, database: 'formflow', ssl: false });
+    expect(c.database).toMatchObject({ connectionTimeoutMillis: 2000, statementTimeoutMs: 10000, max: 10 });
     expect(c.release).toEqual({ version: '0.0.0-dev', commit: 'unknown', buildTime: 'unknown' });
     expect(c.rateLimit).toEqual({ windowMs: 60000, max: 10 });
     expect(c.logLevel).toBe('info');
@@ -18,45 +19,41 @@ describe('loadConfig', () => {
   });
 
   it('treats empty strings (as passed by Compose) as unset', () => {
-    const c = loadConfig({ PORT: '', APP_VERSION: '', MONGO_USER: '', LOG_LEVEL: '' });
+    const c = loadConfig({ PORT: '', APP_VERSION: '', DB_USER: '', LOG_LEVEL: '' });
     expect(c.port).toBe(3000);
     expect(c.release.version).toBe('0.0.0-dev');
   });
 
-  it('builds a URI from components and URL encodes credentials', () => {
+  it('passes components to the driver as separate fields, so passwords need no encoding', () => {
     const c = loadConfig({
-      MONGO_HOST: 'mongo',
-      MONGO_USER: 'formflow_app',
-      MONGO_PASSWORD: 'p@ss:w/rd?#%',
-      MONGO_DB: 'formflow',
+      DB_HOST: 'postgres',
+      DB_PORT: '5433',
+      DB_USER: 'formflow_app',
+      DB_PASSWORD: 'p@ss:w/rd?#%',
+      DB_NAME: 'formflow',
     });
-    expect(c.mongo.uri).toBe(
-      'mongodb://formflow_app:p%40ss%3Aw%2Frd%3F%23%25@mongo:27017/formflow?authSource=formflow',
-    );
+    expect(c.database).toMatchObject({ host: 'postgres', port: 5433, user: 'formflow_app', password: 'p@ss:w/rd?#%', database: 'formflow' });
+    expect(c.database).not.toHaveProperty('connectionString');
   });
 
-  it('reads the password from MONGO_PASSWORD_FILE', () => {
+  it('reads the password from DB_PASSWORD_FILE', () => {
     const dir = mkdtempSync(join(tmpdir(), 'ff-'));
     const file = join(dir, 'pw');
     writeFileSync(file, 'from-file\n');
-    const c = loadConfig({ MONGO_USER: 'u', MONGO_PASSWORD_FILE: file });
-    expect(c.mongo.uri).toContain('u:from-file@');
+    const c = loadConfig({ DB_USER: 'u', DB_PASSWORD_FILE: file });
+    expect(c.database.password).toBe('from-file');
   });
 
-  it('prefers MONGODB_URI over components', () => {
-    const c = loadConfig({ MONGODB_URI: 'mongodb://h:1/x', MONGO_HOST: 'ignored' });
-    expect(c.mongo.uri).toBe('mongodb://h:1/x');
+  it('prefers DATABASE_URL over components and takes the database name from it', () => {
+    const c = loadConfig({ DATABASE_URL: 'postgres://u:p@h:1/fromurl?sslmode=require', DB_HOST: 'ignored' });
+    expect(c.database.connectionString).toBe('postgres://u:p@h:1/fromurl?sslmode=require');
+    expect(c.database).not.toHaveProperty('host');
+    expect(c.database.database).toBe('fromurl');
+    expect(loadConfig({ DATABASE_URL: 'postgresql://h:1' }).database.database).toBe('formflow');
   });
 
-  it.each([
-    ['mongodb://u:p@h:27017/fromuri?authSource=admin', 'fromuri'],
-    ['mongodb://h1:1,h2:2/multi?replicaSet=rs0', 'multi'],
-    ['mongodb+srv://cluster.example.net/srvdb', 'srvdb'],
-    ['mongodb://h:1/', 'formflow'],
-    ['mongodb://h:1', 'formflow'],
-    ['mongodb://h:1/?authSource=x', 'formflow'],
-  ])('takes the database name from MONGODB_URI %s', (uri, expected) => {
-    expect(loadConfig({ MONGODB_URI: uri }).mongo.dbName).toBe(expected);
+  it('turns on TLS with certificate checks when DB_SSL is true', () => {
+    expect(loadConfig({ DB_SSL: 'true' }).database.ssl).toEqual({ rejectUnauthorized: true });
   });
 
   it.each([
@@ -64,11 +61,13 @@ describe('loadConfig', () => {
     [{ PORT: '70000' }, 'PORT'],
     [{ NODE_ENV: 'staging' }, 'NODE_ENV'],
     [{ LOG_LEVEL: 'loud' }, 'LOG_LEVEL'],
-    [{ MONGODB_URI: 'postgres://x' }, 'MONGODB_URI'],
-    [{ MONGO_USER: 'u' }, 'MONGO_PASSWORD'],
-    [{ MONGO_PASSWORD: 'secret' }, 'MONGO_USER'],
+    [{ DATABASE_URL: 'mongodb://x' }, 'DATABASE_URL'],
+    [{ DB_USER: 'u' }, 'DB_PASSWORD'],
+    [{ DB_PASSWORD: 'secret' }, 'DB_USER'],
     [{ NODE_ENV: 'production' }, 'required in production'],
-    [{ MONGO_USER: 'u', MONGO_PASSWORD_FILE: '/nonexistent/file' }, 'MONGO_PASSWORD_FILE'],
+    [{ DB_USER: 'u', DB_PASSWORD_FILE: '/nonexistent/file' }, 'DB_PASSWORD_FILE'],
+    [{ DB_SSL: 'maybe' }, 'DB_SSL'],
+    [{ DB_POOL_MAX: '0' }, 'DB_POOL_MAX'],
     [{ CORS_ORIGINS: 'not a url' }, 'CORS_ORIGINS'],
     [{ RATE_LIMIT_MAX: '0' }, 'RATE_LIMIT_MAX'],
     [{ TRUST_PROXY: 'true' }, 'TRUST_PROXY'],
@@ -79,7 +78,7 @@ describe('loadConfig', () => {
 
   it('never echoes secret values in error messages', () => {
     try {
-      loadConfig({ MONGO_PASSWORD: 'SuperSecret123' });
+      loadConfig({ DB_PASSWORD: 'SuperSecret123' });
       expect.unreachable();
     } catch (err) {
       expect(err.message).not.toContain('SuperSecret123');

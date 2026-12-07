@@ -1,55 +1,74 @@
-import mongoose from 'mongoose';
+import { sql } from 'drizzle-orm';
+import { check, index, pgTable, smallint, text, timestamp, uuid, varchar } from 'drizzle-orm/pg-core';
 import {
   EMAIL_PATTERN,
   SUBMISSION_LIMITS as L,
   SUBMISSION_SCHEMA_VERSION,
 } from '../validation/submissionLimits.js';
 
-export const SUBMISSIONS_COLLECTION = 'submissions';
+/** Timestamps are UTC with millisecond precision, exactly what a JavaScript Date holds. */
+export const timestampMs = (name) => timestamp(name, { withTimezone: true, precision: 3, mode: 'date' });
+
+// Limits are written into the SQL as literals. char_length counts Unicode characters
+// (code points), exactly as zod's .min() and .max() do in the API.
+const n = (value) => sql.raw(String(value));
 
 /**
- * Mongoose schema: the application layer of defence in depth. The collection
- * also has a server side $jsonSchema validator (migration 001).
- * Index definitions mirror migration 001 (same keys and names) for
- * documentation and a parity test. They are never built by Mongoose
- * (autoIndex is off); migrations own all indexes.
+ * The submissions table. Defence in depth: zod validates requests, and the
+ * CHECK constraints below make the database refuse anything that slipped
+ * past the API (wrong lengths, untrimmed or upper case values, a bad email
+ * shape, half written read tracking). Limits come from submissionLimits.js;
+ * drizzle-kit writes them into the SQL migrations, and CI fails when the
+ * migrations and this file disagree.
  */
-export const submissionSchema = new mongoose.Schema(
+export const submissions = pgTable(
+  'submissions',
   {
-    name: { type: String, required: true, trim: true, minlength: L.name.min, maxlength: L.name.max },
-    email: {
-      type: String,
-      required: true,
-      trim: true,
-      lowercase: true,
-      maxlength: L.email.max,
-      match: new RegExp(EMAIL_PATTERN),
-    },
-    message: { type: String, required: true, trim: true, minlength: L.message.min, maxlength: L.message.max },
-    schemaVersion: { type: Number, required: true, default: SUBMISSION_SCHEMA_VERSION, immutable: true },
+    // UUID version 7: random, but ordered by creation time (PostgreSQL 18 uuidv7()).
+    id: uuid('id').primaryKey().default(sql`uuidv7()`),
+    name: text('name').notNull(),
+    email: text('email').notNull(),
+    message: text('message').notNull(),
+    schemaVersion: smallint('schema_version').notNull().default(SUBMISSION_SCHEMA_VERSION),
+    createdAt: timestampMs('created_at').notNull().defaultNow(),
+    updatedAt: timestampMs('updated_at')
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+    // Read tracking for the admin console. Null until an admin first opens the message.
+    readAt: timestampMs('read_at'),
+    readBy: varchar('read_by', { length: 64 }),
   },
-  {
-    collection: SUBMISSIONS_COLLECTION,
-    timestamps: true, // createdAt and updatedAt, stored as UTC BSON dates
-    versionKey: false, // no __v
-    strict: 'throw', // unknown paths are an error, never silently stored
-  },
+  (t) => [
+    index('submissions_created_at_id_idx').on(t.createdAt.desc().nullsFirst(), t.id.desc().nullsFirst()),
+    index('submissions_email_created_at_idx').on(t.email, t.createdAt.desc().nullsFirst()),
+    check('submissions_name_check', sql`char_length(${t.name}) BETWEEN ${n(L.name.min)} AND ${n(L.name.max)} AND ${t.name} = btrim(${t.name})`),
+    check(
+      'submissions_email_check',
+      sql`char_length(${t.email}) <= ${n(L.email.max)} AND ${t.email} = lower(${t.email}) AND ${t.email} ~ ${sql.raw(`'${EMAIL_PATTERN}'`)}`,
+    ),
+    check('submissions_message_check', sql`char_length(${t.message}) BETWEEN ${n(L.message.min)} AND ${n(L.message.max)} AND ${t.message} = btrim(${t.message})`),
+    check('submissions_schema_version_check', sql`${t.schemaVersion} >= 1`),
+    check('submissions_read_check', sql`(${t.readAt} IS NULL) = (${t.readBy} IS NULL) AND char_length(${t.readBy}) >= 1`),
+  ],
 );
 
-submissionSchema.index({ createdAt: -1 }, { name: 'createdAt_desc' });
-submissionSchema.index({ email: 1, createdAt: -1 }, { name: 'email_createdAt_desc' });
-
-/** Public representation: string `id`, never `_id` or `__v`. */
-export function toPublicSubmission(doc) {
+/** Public representation: exactly these five fields. */
+export function toPublicSubmission(row) {
   return {
-    id: doc._id.toString(),
-    name: doc.name,
-    email: doc.email,
-    message: doc.message,
-    createdAt: doc.createdAt.toISOString(),
+    id: row.id,
+    name: row.name,
+    email: row.email,
+    message: row.message,
+    createdAt: row.createdAt.toISOString(),
   };
 }
 
-export function registerSubmissionModel(connection) {
-  return connection.models.Submission ?? connection.model('Submission', submissionSchema);
+/** Admin representation: the public fields plus read tracking. */
+export function toAdminSubmission(row) {
+  return {
+    ...toPublicSubmission(row),
+    readAt: row.readAt ? row.readAt.toISOString() : null,
+    readBy: row.readBy ?? null,
+  };
 }

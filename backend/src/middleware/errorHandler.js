@@ -1,7 +1,9 @@
 import { ZodError } from 'zod';
-import { isDbUnavailableError } from '../db/errors.js';
+import { PgCodes, isDbError, isDbUnavailableError, pgCode, safeDbError } from '../db/errors.js';
 import { AppError, ErrorCodes, sendError } from '../utils/errors.js';
 import { zodIssuesToDetails } from '../validation/details.js';
+
+const REJECTED_BY_DATABASE = new Set([PgCodes.CHECK_VIOLATION, PgCodes.NOT_NULL_VIOLATION, PgCodes.STRING_TOO_LONG]);
 
 /**
  * Translate any error into the standard error envelope.
@@ -36,17 +38,8 @@ export function classifyError(err) {
     default:
       break;
   }
-  if (err?.name === 'ValidationError' && err?.errors && typeof err.errors === 'object') {
-    // Mongoose validation error (should be unreachable because zod runs first).
-    return {
-      status: 400,
-      code: ErrorCodes.VALIDATION_ERROR,
-      message: 'Request validation failed',
-      details: Object.values(err.errors).map((e) => ({ field: e.path, message: 'Invalid value' })),
-    };
-  }
-  if (err?.code === 121) {
-    // MongoDB server side $jsonSchema validator rejected the document.
+  if (REJECTED_BY_DATABASE.has(pgCode(err))) {
+    // A CHECK, NOT NULL or length constraint refused the row. Unreachable while zod runs first.
     return { status: 400, code: ErrorCodes.VALIDATION_ERROR, message: 'Request validation failed' };
   }
   if (isDbUnavailableError(err)) {
@@ -66,7 +59,8 @@ export function errorHandler(err, req, res, next) {
   const { status, code, message, details, headers } = classifyError(err);
   const log = req.log ?? { error() {}, info() {} };
   if (status >= 500) {
-    log.error({ err, code }, 'request failed');
+    // Database errors carry query values and row data; log only their safe fields.
+    log.error({ err: isDbError(err) ? safeDbError(err) : err, code }, 'request failed');
   } else {
     // Client errors: log the code only, never the payload.
     log.info({ code, status }, 'request rejected');

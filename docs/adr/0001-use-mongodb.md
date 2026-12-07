@@ -1,8 +1,8 @@
 # ADR 0001: Use MongoDB instead of PostgreSQL
 
-* Status: Accepted
-* Date: 2026-12-03
-* Deciders: FormFlow project owner, backend group (Group 2)
+1. Status: Superseded by [ADR 0002](0002-move-to-postgresql.md) on 2026-12-07. Kept as a record of the earlier design.
+2. Date: 2026-12-03
+3. Deciders: FormFlow project owner, backend group (Group 2)
 
 ## Context
 
@@ -35,18 +35,18 @@ Only the three submitted fields, a schema version and timestamps are stored. Cli
 
 ### Positive
 
-* Schema evolution is simpler for a single document type: new optional fields need no table rewrite.
-* The official image supports auth, init scripts and health checks with `mongosh`, so the Compose setup stays small.
-* `mongodb-memory-server` allows real database integration tests in CI without Docker.
+1. Schema evolution is simpler for a single document type: new optional fields need no table rewrite.
+2. The official image supports auth, init scripts and health checks with `mongosh`, so the Compose setup stays small.
+3. `mongodb-memory-server` allows real database integration tests in CI without Docker.
 
 ### Negative and trade offs
 
-* Constraints are enforced by a validator, not a relational schema. The validator is less expressive than SQL constraints (for example no email `CHECK` with full RFC rules; format is validated in the application and only a simple pattern in the validator).
-* No multi document transactions are used or needed today. If related collections are added later, transactions need a replica set, which changes the Compose topology.
-* The team and the work package documents assume SQL. Operations staff need MongoDB specific runbook steps (`mongodump`, `mongorestore`, `mongosh`), which are documented in `docs/RUNBOOK.md`.
-* Mongo authentication users are created only on first initialisation of an empty volume. Changing the app password later needs a manual `db.changeUserPassword` step, documented in the runbook.
+1. Constraints are enforced by a validator, not a relational schema. The validator is less expressive than SQL constraints (for example no email `CHECK` with full RFC rules; format is validated in the application and only a simple pattern in the validator).
+2. No multi document transactions are used or needed today. If related collections are added later, transactions need a replica set, which changes the Compose topology.
+3. The team and the work package documents assume SQL. Operations staff need MongoDB specific runbook steps (`mongodump`, `mongorestore`, `mongosh`), which are documented in `docs/RUNBOOK.md`.
+4. Mongo authentication users are created only on first initialisation of an empty volume. Changing the app password later needs a manual `db.changeUserPassword` step, documented in the runbook.
 
 ## Alternatives considered
 
-* PostgreSQL as specified: rejected by the owner in favour of MongoDB.
-* MongoDB without a server side validator (Mongoose schema only): rejected, because writes outside the application would not be checked. Defence in depth is required.
+1. PostgreSQL as specified: rejected by the owner in favour of MongoDB.
+2. MongoDB without a server side validator (Mongoose schema only): rejected, because writes outside the application would not be checked. Defence in depth is required.

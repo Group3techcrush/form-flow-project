@@ -1,19 +1,10 @@
-import { createServer } from 'node:net';
 import request from 'supertest';
 import { afterAll, describe, expect, it } from 'vitest';
-import { VALID, buildRealApp, startMongo } from '../helpers/realApp.js';
+import { freePort } from '../helpers/postgres.js';
+import { VALID, buildRealApp, startPostgres } from '../helpers/realApp.js';
 
 const SECRET = 'S3cretPassw0rd';
 const post = (app) => request(app).post('/api/submissions').set('Content-Type', 'application/json').send(VALID);
-
-async function freePort() {
-  return new Promise((resolve) => {
-    const srv = createServer().listen(0, '127.0.0.1', () => {
-      const { port } = srv.address();
-      srv.close(() => resolve(port));
-    });
-  });
-}
 
 async function waitFor(fn, timeoutMs = 15000, stepMs = 100) {
   const end = Date.now() + timeoutMs;
@@ -33,7 +24,7 @@ describe('database never reachable', () => {
   it('health is 503 degraded, live is 200, POST fails fast with 503 and leaks nothing', async () => {
     const port = await freePort();
     const { app, db } = await buildRealApp({
-      uri: `mongodb://formflow_app:${SECRET}@127.0.0.1:${port}/formflow?authSource=formflow`,
+      url: `postgres://formflow_app:${SECRET}@127.0.0.1:${port}/formflow`,
       connect: false,
     });
     cleanup.push(() => db.disconnect());
@@ -51,37 +42,38 @@ describe('database never reachable', () => {
     expect(res.body.error.code).toBe('SERVICE_UNAVAILABLE');
     expect(res.headers['retry-after']).toBe('5');
     for (const r of [res, health]) {
-      for (const needle of ['stack', 'mongodb://', SECRET]) expect(r.text).not.toContain(needle);
+      for (const needle of ['stack', 'postgres://', SECRET, 'ECONNREFUSED']) expect(r.text).not.toContain(needle);
     }
   });
 });
 
 describe('database starts after the API (startup retry)', () => {
-  it('connects automatically once MongoDB appears', async () => {
+  it('connects automatically once PostgreSQL appears', async () => {
     const port = await freePort();
-    const { app, db } = await buildRealApp({ uri: `mongodb://127.0.0.1:${port}/formflow`, connect: false });
+    // The database is created by the server's initdb (database "postgres"), as the Docker image does for DB_NAME.
+    const { app, db } = await buildRealApp({ url: `postgres://postgres:test-only-superuser@127.0.0.1:${port}/postgres`, connect: false });
     cleanup.push(() => db.disconnect());
     const connecting = db.connectWithRetry();
 
     expect((await request(app).get('/api/health')).status).toBe(503);
 
-    const mongo = await startMongo({ instance: { port } });
-    cleanup.push(() => mongo.stop());
-    await connecting;
+    const pg = await startPostgres({ port });
+    cleanup.push(() => pg.destroy());
+    expect(await connecting).toBe(true);
     expect((await request(app).get('/api/health')).status).toBe(200);
   });
 });
 
 describe('database outage after startup', () => {
   it('reports 503 during the outage, answers POST within 3 s, and recovers afterwards', async () => {
-    const mongo = await startMongo();
-    cleanup.push(() => mongo.stop());
-    const { app, db } = await buildRealApp({ uri: mongo.getUri('formflow') });
+    const pg = await startPostgres();
+    cleanup.push(() => pg.destroy());
+    const { app, db } = await buildRealApp({ url: await pg.createDatabase('formflow') });
     cleanup.push(() => db.disconnect());
 
     expect((await post(app)).status).toBe(201);
 
-    await mongo.stop({ doCleanup: false });
+    await pg.stop();
 
     expect((await request(app).get('/api/health')).status).toBe(503);
     const started = Date.now();
@@ -90,7 +82,7 @@ describe('database outage after startup', () => {
     expect(down.status).toBe(503);
     expect(down.body.error.code).toBe('SERVICE_UNAVAILABLE');
 
-    await mongo.start(true); // same port, as when a container restarts
+    await pg.start(); // same port and data, as when a container restarts
     const recovered = await waitFor(async () => (await request(app).get('/api/health')).status === 200);
     expect(recovered).toBe(true);
     expect((await post(app)).status).toBe(201);

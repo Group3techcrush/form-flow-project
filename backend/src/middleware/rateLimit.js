@@ -19,3 +19,22 @@ export function createSubmissionLimiter({ windowMs, max }) {
     },
   });
 }
+
+/**
+ * Sign in attempts per client IP. Only failed attempts count
+ * (skipSuccessfulRequests), so a correct password is never locked out by
+ * earlier successes.
+ */
+export function createLoginLimiter({ windowMs, max }) {
+  return rateLimit({
+    windowMs,
+    limit: max,
+    standardHeaders: 'draft-7',
+    legacyHeaders: false,
+    skipSuccessfulRequests: true,
+    handler(req, res) {
+      req.log?.warn({ code: ErrorCodes.RATE_LIMITED }, 'admin sign in rate limit exceeded');
+      sendError(req, res, 429, ErrorCodes.RATE_LIMITED, 'Too many sign in attempts. Please wait a few minutes and try again.');
+    },
+  });
+}

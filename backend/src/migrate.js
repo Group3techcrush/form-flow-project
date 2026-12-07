@@ -4,6 +4,7 @@
  */
 import { ConfigError, loadConfig } from './config/index.js';
 import { createDatabase } from './db/connection.js';
+import { safeDbError } from './db/errors.js';
 import { runMigrations } from './db/migrate.js';
 import { createLogger } from './utils/logger.js';
 
@@ -24,9 +25,9 @@ const db = createDatabase({ config, logger, retry: { maxAttempts: 8, maxMs: 5000
 let exitCode = 0;
 try {
   if (!(await db.connectWithRetry())) throw new Error('Could not connect to the database');
-  await runMigrations(db.connection.db, { logger });
+  await runMigrations(db.pool, { logger });
 } catch (err) {
-  logger.error({ err: { name: err?.name, message: err?.message, code: err?.code } }, 'migration failed');
+  logger.error({ err: safeDbError(err) }, 'migration failed');
   exitCode = 1;
 } finally {
   await db.disconnect().catch(() => {});

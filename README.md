@@ -1,6 +1,6 @@
 # FormFlow
 
-FormFlow is a small SaaS contact form service. Visitors fill in a form with their name, email address and message; the submission is validated, stored in MongoDB and confirmed. The system is built as three tiers packaged with Docker and Docker Compose, with release version and commit traceability and a tag based deploy and rollback process.
+FormFlow is a small SaaS contact form service. Visitors fill in a form with their name, email address and message; the submission is validated, stored in PostgreSQL and confirmed. The system is built as three tiers packaged with Docker and Docker Compose, with release version and commit traceability and a tag based deploy and rollback process.
 
 ## Architecture
 
@@ -14,23 +14,23 @@ flowchart LR
             backend[backend<br/>Node.js 26, Express 5<br/>port 3000]
         end
         subgraph db[network: db, internal]
-            mongo[(mongo 8.0<br/>volume mongo_data)]
+            postgres[(postgres 18<br/>volume postgres_data)]
             migrate[migrate<br/>one shot, same image as backend]
         end
     end
 
     nginx -->|/api/* proxied| backend
     nginx -->|static files| nginx
-    backend -->|app user, readWrite| mongo
-    migrate -->|migration user, readWrite + dbAdmin| mongo
+    backend -->|app role: rows only| postgres
+    migrate -->|migration role: owns the tables| postgres
 ```
 
-* **frontend**: Nginx serves the React single page app and proxies `/api/` to the backend on the same origin, so the browser only ever uses relative paths. It is the only service that publishes a port.
-* **backend**: Express 5 REST API: `GET /api/health`, `GET /api/health/live`, `GET /api/version`, `POST /api/submissions`. See [docs/API.md](docs/API.md).
-* **mongo**: MongoDB 8.0 with authentication, a named volume, a server side `$jsonSchema` validator, and no route from outside the Docker host.
-* **migrate**: runs versioned, idempotent migrations before the backend starts.
+1. **frontend**: Nginx serves the React single page app and proxies `/api/` to the backend on the same origin, so the browser only ever uses relative paths. It is the only service that publishes a port.
+2. **backend**: Express 5 REST API: `GET /api/health`, `GET /api/health/live`, `GET /api/version`, `POST /api/submissions`, plus the signed in admin API under `/api/admin`. See [docs/API.md](docs/API.md).
+3. **postgres**: PostgreSQL 18 with password authentication, a named volume, CHECK constraints that repeat every validation rule, and no route from outside the Docker host.
+4. **migrate**: applies versioned SQL migrations (written by drizzle-kit) before the backend starts.
 
-MongoDB replaces the PostgreSQL database named in the original work package. The reasoning and the mapping of every PostgreSQL requirement are in [docs/adr/0001-use-mongodb.md](docs/adr/0001-use-mongodb.md).
+The backend talks to PostgreSQL through Drizzle ORM. FormFlow ran on MongoDB until 2026-12-07; why it moved back to PostgreSQL, and how existing data was copied, is in [docs/adr/0002-move-to-postgresql.md](docs/adr/0002-move-to-postgresql.md).
 
 ## Quick start
 
@@ -40,7 +40,7 @@ Requirements: Docker with the Compose plugin.
 cp .env.example .env
 # Edit .env: replace every CHANGE_ME with a strong password.
 docker compose up -d --build
-docker compose ps          # backend, frontend and mongo healthy; migrate "Exited (0)"
+docker compose ps          # backend, frontend and postgres healthy; migrate "Exited (0)"
 ```
 
 Open http://localhost/. If port 80 is taken on your machine, set `HTTP_PORT` in `.env` (for example 8080).
@@ -56,16 +56,28 @@ curl -i -X POST http://localhost/api/submissions -H 'Content-Type: application/j
 
 Stop with `docker compose down`. **Never add `-v`**: that deletes the database volume and every submission. Operations, backups, deploys and rollbacks are in [docs/RUNBOOK.md](docs/RUNBOOK.md).
 
-`docker-compose.override.yml` is loaded automatically on developer machines and publishes MongoDB and the backend on `127.0.0.1` for local tools. Servers deploy with `docker compose -f docker-compose.yml ...` so that file is ignored.
+`docker-compose.override.yml` is loaded automatically on developer machines and publishes PostgreSQL (port `DB_DEV_PORT`, default 5432) and the backend on `127.0.0.1` for local tools. Servers deploy with `docker compose -f docker-compose.yml ...` so that file is ignored.
+
+## Admin console
+
+Staff read and track messages at http://localhost/admin (or your `HTTP_PORT`). It shows who sent each message, the exact date and time it arrived, that it was delivered, and whether it has been opened and by whom. It also has search, status and date filters, a messages per day chart, and CSV export.
+
+There is no sign up page. Create the first account on the server, then sign in:
+
+```bash
+docker compose exec backend node src/admin.js create admin    # asks for the password twice (hidden)
+```
+
+Managing accounts (reset a password, disable, list) is in [docs/RUNBOOK.md](docs/RUNBOOK.md#admin-console). The admin API is in [docs/API.md](docs/API.md#admin-api).
 
 ## Local development without Docker
 
-Requirements: Node.js 24 or later (containers and CI use Node 26), and a MongoDB 8.0 you can reach. The simplest option is to start only the database with Docker: `docker compose up -d mongo` (the override publishes it on `127.0.0.1:27017`).
+Requirements: Node.js 24 or later (containers and CI use Node 26), and a PostgreSQL 18 you can reach. The simplest option is to start only the database with Docker: `docker compose up -d postgres` (the override publishes it on `127.0.0.1`, port `DB_DEV_PORT`).
 
 ```bash
 # Terminal 1: backend on http://localhost:3000
 cd backend
-cp .env.example .env        # set MONGO_USER / MONGO_PASSWORD (or MONGODB_URI)
+cp .env.example .env        # set DB_USER / DB_PASSWORD (or DATABASE_URL), and DB_PORT if not 5432
 npm ci
 npm run migrate
 npm run dev
@@ -76,17 +88,17 @@ npm ci
 npm run dev                 # Vite proxies /api to http://localhost:3000
 ```
 
-When running migrations locally against the Compose database, use the migration user from the root `.env` (`MONGO_MIGRATE_USER`), because the app user cannot change validators.
+When running migrations locally against the Compose database, use the migration role from the root `.env` (`DB_MIGRATE_USER`), because the app role cannot create or change tables.
 
 ## Tests
 
 ```bash
-cd backend  && npm run lint && npm test          # 121 tests; integration tests use a real mongod
+cd backend  && npm run lint && npm test          # 191 tests; integration tests use a real PostgreSQL
 cd backend  && npm run test:coverage
 cd frontend && npm run lint && npm test && npm run build
 ```
 
-The first backend test run downloads a MongoDB 8.0.38 binary (about 100 MB) for `mongodb-memory-server`. CI runs the same commands, then boots the Compose stack and checks it end to end: [.github/workflows/ci.yml](.github/workflows/ci.yml). Results: [docs/TEST_REPORT.md](docs/TEST_REPORT.md).
+Integration tests start a real PostgreSQL 18.7 per test file through `embedded-postgres` (installed by `npm ci`, no Docker needed). CI runs the same commands, then boots the Compose stack and checks it end to end: [.github/workflows/ci.yml](.github/workflows/ci.yml). Results: [docs/TEST_REPORT.md](docs/TEST_REPORT.md).
 
 ## Project layout
 
@@ -94,7 +106,7 @@ The first backend test run downloads a MongoDB 8.0.38 binary (about 100 MB) for 
 .
 ├── backend/                 Express API, migrations, tests, Dockerfile
 ├── frontend/                React app, Nginx config, tests, Dockerfile
-├── mongo/init/              First start script: creates the app and migration users
+├── postgres/init/           First start script: creates the app and migration roles
 ├── docs/
 │   ├── API.md               API contract with examples
 │   ├── AUDIT.md             Initial audit, findings and their resolution

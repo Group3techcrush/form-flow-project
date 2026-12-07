@@ -1,18 +1,20 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
-import mongoose from 'mongoose';
+import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { startMongo } from '../helpers/realApp.js';
+import { listMigrations } from '../../src/db/migrate.js';
+import { startPostgres } from '../helpers/realApp.js';
 
 const CLI = fileURLToPath(new URL('../../src/migrate.js', import.meta.url));
-let mongo;
+const TAGS = listMigrations().map((m) => m.tag);
+let server;
 
 beforeAll(async () => {
-  mongo = await startMongo();
+  server = await startPostgres();
 });
 afterAll(async () => {
-  await mongo?.stop();
+  await server?.destroy();
 });
 
 async function runCli(env) {
@@ -29,27 +31,30 @@ async function runCli(env) {
 
 describe('npm run migrate (CLI)', () => {
   it('applies migrations, then is a no op on the second run (exit 0 both times)', async () => {
-    const env = { MONGODB_URI: mongo.getUri('formflow_cli') };
+    const url = await server.createDatabase('formflow_cli');
+    const env = { DATABASE_URL: url };
     const first = await runCli(env);
     expect(first.code).toBe(0);
-    expect(first.out).toContain('"applied":["001-create-submissions"]');
+    expect(first.out).toContain(`"applied":${JSON.stringify(TAGS)}`);
 
     const second = await runCli(env);
     expect(second.code).toBe(0);
     expect(second.out).toContain('"applied":[]');
 
-    const conn = await mongoose.createConnection(mongo.getUri('formflow_cli')).asPromise();
+    const client = new pg.Client({ connectionString: url });
+    await client.connect();
     try {
-      expect(await conn.db.collection('migrations').countDocuments()).toBe(1);
+      const { rows } = await client.query('SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations');
+      expect(rows[0].n).toBe(TAGS.length);
     } finally {
-      await conn.close();
+      await client.end();
     }
   });
 
-  it('exits 1 without leaking the URI when the database is unreachable', async () => {
+  it('exits 1 without leaking the URL when the database is unreachable', async () => {
     const { code, out } = await runCli({
-      MONGODB_URI: 'mongodb://formflow_app:HiddenPw@127.0.0.1:1/formflow?authSource=formflow',
-      MONGO_SERVER_SELECTION_TIMEOUT_MS: '200',
+      DATABASE_URL: 'postgres://formflow_migrate:HiddenPw@127.0.0.1:1/formflow',
+      DB_CONNECT_TIMEOUT_MS: '200',
     });
     expect(code).toBe(1);
     expect(out).toContain('migration failed');

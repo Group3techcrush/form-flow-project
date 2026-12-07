@@ -1,9 +1,12 @@
-# FormFlow production shaped stack: frontend (Nginx) -> backend (Express) -> MongoDB.
+# FormFlow production shaped stack: frontend (Nginx) -> backend (Express) -> PostgreSQL.
 # Only the frontend publishes a port. The database network is internal.
 #
 # Deploy on a server with this file only (skip the local dev override):
 #   docker compose -f docker-compose.yml up -d
-# NEVER run "docker compose down -v": it deletes the mongo_data volume (all submissions).
+# NEVER run "docker compose down -v": it deletes the postgres_data volume (all submissions).
+#
+# The old MongoDB volume (formflow_mongo_data) is deliberately not listed here, so no Compose
+# command can delete it. It stays on disk until you remove it yourself (docs/RUNBOOK.md).
 
 name: formflow
 
@@ -17,11 +20,11 @@ x-backend-build: &backend-build
 x-backend-env: &backend-env
   NODE_ENV: production
   LOG_LEVEL: ${LOG_LEVEL:-info}
-  MONGO_HOST: mongo
-  MONGO_PORT: "27017"
-  MONGO_DB: ${MONGO_DB:-formflow}
-  MONGO_USER: ${MONGO_APP_USER:?Set MONGO_APP_USER in .env}
-  MONGO_PASSWORD: ${MONGO_APP_PASSWORD:?Set MONGO_APP_PASSWORD in .env}
+  DB_HOST: postgres
+  DB_PORT: "5432"
+  DB_NAME: ${DB_NAME:-formflow}
+  DB_USER: ${DB_APP_USER:?Set DB_APP_USER in .env}
+  DB_PASSWORD: ${DB_APP_PASSWORD:?Set DB_APP_PASSWORD in .env}
 
 x-hardening: &hardening
   security_opt:
@@ -30,28 +33,50 @@ x-hardening: &hardening
     - ALL
 
 services:
-  mongo:
-    image: mongo:8.0.38-noble
+  postgres:
+    image: postgres:18.7-alpine3.24
     restart: unless-stopped
     environment:
-      MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USER:?Set MONGO_ROOT_USER in .env}
-      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:?Set MONGO_ROOT_PASSWORD in .env}
-      MONGO_APP_DB: ${MONGO_DB:-formflow}
-      MONGO_APP_USER: ${MONGO_APP_USER:?Set MONGO_APP_USER in .env}
-      MONGO_APP_PASSWORD: ${MONGO_APP_PASSWORD:?Set MONGO_APP_PASSWORD in .env}
-      MONGO_MIGRATE_USER: ${MONGO_MIGRATE_USER:?Set MONGO_MIGRATE_USER in .env}
-      MONGO_MIGRATE_PASSWORD: ${MONGO_MIGRATE_PASSWORD:?Set MONGO_MIGRATE_PASSWORD in .env}
+      # Superuser: only used by PostgreSQL itself and by the first start script below.
+      POSTGRES_USER: ${POSTGRES_SUPERUSER:?Set POSTGRES_SUPERUSER in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_SUPERUSER_PASSWORD:?Set POSTGRES_SUPERUSER_PASSWORD in .env}
+      POSTGRES_DB: ${DB_NAME:-formflow}
+      POSTGRES_INITDB_ARGS: --encoding=UTF8 --locale=C.UTF-8 --auth-host=scram-sha-256
+      DB_APP_USER: ${DB_APP_USER:?Set DB_APP_USER in .env}
+      DB_APP_PASSWORD: ${DB_APP_PASSWORD:?Set DB_APP_PASSWORD in .env}
+      DB_MIGRATE_USER: ${DB_MIGRATE_USER:?Set DB_MIGRATE_USER in .env}
+      DB_MIGRATE_PASSWORD: ${DB_MIGRATE_PASSWORD:?Set DB_MIGRATE_PASSWORD in .env}
     volumes:
-      - mongo_data:/data/db
-      - ./mongo/init:/docker-entrypoint-initdb.d:ro
+      # PostgreSQL 18 images keep their data under /var/lib/postgresql/18/docker, inside this mount.
+      - postgres_data:/var/lib/postgresql
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
     networks:
       - db
     healthcheck:
-      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      # TCP, not the socket: during first start initialisation PostgreSQL listens on the socket only,
+      # so the service only turns healthy once the users exist and the real server is up.
+      test: ["CMD-SHELL", "pg_isready -q -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
       interval: 10s
       timeout: 5s
       retries: 6
       start_period: 30s
+    shm_size: 128mb
+    stop_grace_period: 30s
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /var/run/postgresql
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      # The entrypoint starts as root to prepare the data directory, then switches to the postgres user.
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
 
   migrate:
     image: ${BACKEND_IMAGE:-formflow-backend}:${IMAGE_TAG:-local}
@@ -59,12 +84,11 @@ services:
     command: ["node", "src/migrate.js"]
     environment:
       <<: *backend-env
-      # Migrations run as a separate user with dbAdmin (needed for collMod);
-      # the API itself only ever has readWrite.
-      MONGO_USER: ${MONGO_MIGRATE_USER:?Set MONGO_MIGRATE_USER in .env}
-      MONGO_PASSWORD: ${MONGO_MIGRATE_PASSWORD:?Set MONGO_MIGRATE_PASSWORD in .env}
+      # Migrations run as the role that owns the tables; the API role can only read and write rows.
+      DB_USER: ${DB_MIGRATE_USER:?Set DB_MIGRATE_USER in .env}
+      DB_PASSWORD: ${DB_MIGRATE_PASSWORD:?Set DB_MIGRATE_PASSWORD in .env}
     depends_on:
-      mongo:
+      postgres:
         condition: service_healthy
     networks:
       - db
@@ -82,8 +106,12 @@ services:
       RATE_LIMIT_WINDOW_MS: ${RATE_LIMIT_WINDOW_MS:-60000}
       RATE_LIMIT_MAX: ${RATE_LIMIT_MAX:-10}
       TRUST_PROXY: ${TRUST_PROXY:-1}
+      # Admin console sessions. auto: Secure cookie whenever the request came in over HTTPS.
+      SESSION_TTL_HOURS: ${SESSION_TTL_HOURS:-8}
+      SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-auto}
+      LOGIN_RATE_LIMIT_MAX: ${LOGIN_RATE_LIMIT_MAX:-10}
     depends_on:
-      mongo:
+      postgres:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
@@ -118,10 +146,10 @@ services:
     <<: *hardening
 
 volumes:
-  mongo_data:
+  postgres_data:
 
 networks:
-  # No external connectivity: only the backend and migrate can reach MongoDB.
+  # No external connectivity: only the backend and migrate can reach PostgreSQL.
   db:
     internal: true
   web: {}

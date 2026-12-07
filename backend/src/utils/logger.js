@@ -1,4 +1,5 @@
 import pino from 'pino';
+import { isDbError, safeDbError } from '../db/errors.js';
 
 /**
  * Paths removed from every log line. Request bodies are never logged by
@@ -15,7 +16,19 @@ export const REDACT_PATHS = [
   '*.password',
   'uri',
   '*.uri',
+  'connectionString',
+  '*.connectionString',
+  // Drizzle and pg error fields that hold query values or row data (see src/db/errors.js).
+  'params',
+  '*.params',
+  'detail',
+  '*.detail',
 ];
+
+/** Error serializer: database errors are reduced to their safe fields, everything else is logged as usual. */
+function serializeError(err) {
+  return isDbError(err) ? safeDbError(err) : pino.stdSerializers.err(err);
+}
 
 export function createLogger({ level = 'info', pretty = false, destination } = {}) {
   const options = {
@@ -23,6 +36,7 @@ export function createLogger({ level = 'info', pretty = false, destination } = {
     base: { service: 'formflow-backend' },
     timestamp: pino.stdTimeFunctions.isoTime,
     redact: { paths: REDACT_PATHS, remove: true },
+    serializers: { err: serializeError },
     // pino-pretty is a dev dependency, only used in development.
     transport: pretty && !destination ? { target: 'pino-pretty', options: { singleLine: true } } : undefined,
   };

@@ -37,7 +37,9 @@ jobs:
           cache-dependency-path: backend/package-lock.json
       - run: npm ci
       - run: npm run lint
-      # Integration tests use mongodb-memory-server (real mongod 8.0.38, downloaded on first use).
+      # Migration files and journal are consistent (the drift test in npm test compares them with the schema).
+      - run: npx drizzle-kit check
+      # Integration tests use embedded-postgres (a real PostgreSQL 18.7, installed by npm ci).
       - run: npm run test:coverage
       - name: Audit production dependencies
         run: npm audit --omit=dev --audit-level=high
@@ -78,9 +80,9 @@ jobs:
         run: |
           cp .env.example .env
           sed -i \
-            -e "s/^MONGO_ROOT_PASSWORD=.*/MONGO_ROOT_PASSWORD=$(openssl rand -hex 16)/" \
-            -e "s/^MONGO_APP_PASSWORD=.*/MONGO_APP_PASSWORD=$(openssl rand -hex 16)/" \
-            -e "s/^MONGO_MIGRATE_PASSWORD=.*/MONGO_MIGRATE_PASSWORD=$(openssl rand -hex 16)/" \
+            -e "s/^POSTGRES_SUPERUSER_PASSWORD=.*/POSTGRES_SUPERUSER_PASSWORD=$(openssl rand -hex 16)/" \
+            -e "s/^DB_APP_PASSWORD=.*/DB_APP_PASSWORD=$(openssl rand -hex 16)/" \
+            -e "s/^DB_MIGRATE_PASSWORD=.*/DB_MIGRATE_PASSWORD=$(openssl rand -hex 16)/" \
             -e "s/^GIT_SHA=.*/GIT_SHA=${GITHUB_SHA}/" \
             .env
       - name: Start the production compose file
@@ -107,6 +109,14 @@ jobs:
             -H 'Content-Type: application/json' -d '{"name":"","email":"bad"}')
           test "$code" = 400
           test "$(docker inspect -f '{{.State.ExitCode}}' formflow-migrate-1)" = 0
+      - name: The API database role cannot change the schema
+        run: |
+          set -a; . ./.env; set +a
+          dbq() { docker compose -f docker-compose.yml exec -T -e PGPASSWORD="$DB_APP_PASSWORD" postgres \
+            psql -h 127.0.0.1 -U "$DB_APP_USER" -d "$DB_NAME" -v ON_ERROR_STOP=1 -qAt -c "$1"; }
+          test "$(dbq 'SELECT count(*) FROM submissions')" -ge 1
+          if dbq 'DROP TABLE submissions'; then echo "app role could drop a table"; exit 1; fi
+          if dbq 'CREATE TABLE ci_probe (x int)'; then echo "app role could create a table"; exit 1; fi
       - name: Logs on failure
         if: failure()
         run: docker compose -f docker-compose.yml logs
@@ -192,7 +202,7 @@ jobs:
   #        docker compose -f docker-compose.yml run --rm migrate
   #        docker compose -f docker-compose.yml up -d --remove-orphans
   #        curl -fsS http://localhost/api/version      # confirm the commit
-  #   3. Rollback: rerun with the previous IMAGE_TAG. Never "down -v"; the mongo_data volume is kept.
+  #   3. Rollback: rerun with the previous IMAGE_TAG. Never "down -v"; the postgres_data volume is kept.
   deploy:
     name: Deploy to VM (placeholder, disabled)
     if: ${{ false }}

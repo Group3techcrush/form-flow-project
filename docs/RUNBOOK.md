@@ -1,22 +1,24 @@
 # FormFlow Runbook
 
-Operational procedures for the FormFlow stack (Nginx frontend, Express backend, MongoDB) run with Docker Compose.
+Operational procedures for the FormFlow stack (Nginx frontend, Express backend, PostgreSQL) run with Docker Compose.
 
 ## The one rule
 
-**Never delete the `mongo_data` volume.** It holds every submission. In particular:
+**Never delete the `postgres_data` volume.** It holds every submission and every admin account. In particular:
 
-* Never run `docker compose down -v` or `docker compose down --volumes`.
-* Never run `docker volume rm formflow_mongo_data` or `docker volume prune` on a server.
-* Deploys and rollbacks only change image tags. They never touch the volume.
+1. Never run `docker compose down -v` or `docker compose down --volumes`.
+2. Never run `docker volume rm formflow_postgres_data` or `docker volume prune` on a server.
+3. Deploys and rollbacks only change image tags. They never touch the volume.
 
 `docker compose down` (without `-v`) is safe: containers are removed, the volume stays.
 
+The old MongoDB volume, `formflow_mongo_data`, is also still on disk after the move to PostgreSQL. It is not part of the Compose file any more. Removing it is a deliberate, separate step (see "Moving data from MongoDB").
+
 ## Files and conventions
 
-* Compose project name is fixed to `formflow` (in `docker-compose.yml`), so the volume is always `formflow_mongo_data`, regardless of the directory name.
-* Configuration lives in `.env` next to `docker-compose.yml` (copied from `.env.example`). It is never committed.
-* **On servers, always pass `-f docker-compose.yml`.** Without it Compose also loads `docker-compose.override.yml`, which is for local development and publishes MongoDB and the backend on the loopback interface. All commands below use a shell alias for this:
+1. Compose project name is fixed to `formflow` (in `docker-compose.yml`), so the volume is always `formflow_postgres_data`, regardless of the directory name.
+2. Configuration lives in `.env` next to `docker-compose.yml` (copied from `.env.example`). It is never committed.
+3. **On servers, always pass `-f docker-compose.yml`.** Without it Compose also loads `docker-compose.override.yml`, which is for local development and publishes PostgreSQL and the backend on the loopback interface. All commands below use a shell alias for this:
 
 ```bash
 alias dc='docker compose -f docker-compose.yml'
@@ -36,7 +38,7 @@ dc restart backend       # restart one service
 dc down                  # remove containers and networks; the volume stays
 ```
 
-Startup order is enforced by Compose: `mongo` (healthy) then `migrate` (must exit 0) then `backend` (healthy) then `frontend`.
+Startup order is enforced by Compose: `postgres` (healthy) then `migrate` (must exit 0) then `backend` (healthy) then `frontend`. On the very first start with an empty volume, `postgres` creates the database and the two roles (`postgres/init/01-create-roles.sh`) before it turns healthy.
 
 ## Logs
 
@@ -44,7 +46,7 @@ Startup order is enforced by Compose: `mongo` (healthy) then `migrate` (must exi
 dc logs -f backend                # JSON lines (pino)
 dc logs --since 15m backend
 dc logs migrate                   # result of the last migration run
-dc logs mongo
+dc logs postgres                  # server log; never contains query values
 dc logs frontend                  # Nginx access and error log
 ```
 
@@ -65,73 +67,123 @@ curl -s http://localhost/api/version       # deployed version and commit
 dc ps                                      # Docker health status for each service
 ```
 
-A `503` from `/api/health` with `"database":"down"` means the API is up but cannot reach MongoDB. The backend reconnects on its own when MongoDB returns; no restart is needed. A `503` with `"code":"SERVICE_UNAVAILABLE"` and no `status` field comes from Nginx and means the backend container is not reachable.
+A `503` from `/api/health` with `"database":"down"` means the API is up but cannot reach PostgreSQL. The backend reconnects on its own when PostgreSQL returns; no restart is needed. A `503` with `"code":"SERVICE_UNAVAILABLE"` and no `status` field comes from Nginx and means the backend container is not reachable.
 
 ## Migrations
 
-Migrations live in `backend/migrations/`, are listed in `backend/migrations/index.js`, and are recorded in the `migrations` collection. They are idempotent: running them again is a no op.
+Migrations are SQL files in `backend/migrations/`, written by drizzle-kit, listed in `backend/migrations/meta/_journal.json`, and recorded in the `drizzle.__drizzle_migrations` table. Running them again is a no op.
 
-* They run automatically as the one shot `migrate` service on every `up`.
-* To run them explicitly (for example as a deploy step before switching traffic):
+1. They run automatically as the one shot `migrate` service on every `up`.
+2. To run them explicitly (for example as a deploy step before switching traffic):
 
 ```bash
 dc run --rm migrate
 ```
 
-* Migrations authenticate as the migration user (`MONGO_MIGRATE_USER`, roles `readWrite` and `dbAdmin` on the app database). The API uses the app user (`readWrite` only).
-* Locally without Docker: `cd backend && npm run migrate` (uses the same environment variables as the API).
+3. Migrations connect as the migration role (`DB_MIGRATE_USER`), which owns the tables. The API connects as the app role (`DB_APP_USER`), which can only read and write rows.
+4. All pending files are applied in one transaction: a failure leaves nothing half applied. An advisory lock makes a second runner wait for the first.
+5. The runner refuses to start if an already applied file was edited ("was changed after it was applied"). Restore the file from git and put the change in a new migration.
+6. Locally without Docker: `cd backend && npm run migrate` (uses the same environment variables as the API).
 
-Rules for new migrations: append a new file (never edit an applied one), make it idempotent, keep changes backward compatible (add optional fields, widen rather than narrow, bump `schemaVersion` for new writes), so the previous release still works during a rollback.
+Writing a migration (developers):
+
+1. Change the table in `backend/src/models/`.
+2. Run `cd backend && npm run db:generate -- --name short_description`.
+3. Read the generated SQL file. Then run `npm test`: the drift test passes only when the tables and the migrations agree.
+
+Rules: never edit or delete an applied migration; keep changes backward compatible (add nullable columns or columns with defaults, widen rather than narrow, bump `schema_version` for new writes), so the previous release still works during a rollback.
 
 ## Database access
 
+As the app role (rows only, safe for looking around):
+
 ```bash
 set -a; . ./.env; set +a
-dc exec mongo mongosh -u "$MONGO_APP_USER" -p --authenticationDatabase "$MONGO_DB" "$MONGO_DB"
+dc exec -e PGPASSWORD="$DB_APP_PASSWORD" postgres psql -h 127.0.0.1 -U "$DB_APP_USER" -d "$DB_NAME"
 ```
 
-`-p` without a value prompts for the password, so it does not land in shell history. Useful queries:
+The password is passed through the environment, so it does not appear in the process list or the shell history. Useful queries:
 
-```js
-db.submissions.find().sort({ createdAt: -1 }).limit(5)
-db.submissions.countDocuments()
-db.migrations.find()
+```sql
+SELECT id, name, email, created_at, read_by FROM submissions ORDER BY created_at DESC LIMIT 5;
+SELECT count(*) FROM submissions;
+SELECT count(*) FROM submissions WHERE read_at IS NULL;      -- not opened yet
+SELECT username, role, active, last_login_at FROM admin_users;
 ```
+
+As the superuser (for maintenance only): `dc exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'` (inside the container no password is needed on the local socket). Migration records: `SELECT * FROM drizzle.__drizzle_migrations;`.
+
+On a developer machine the override also publishes PostgreSQL on `127.0.0.1:${DB_DEV_PORT}` for a GUI or a local `psql`.
 
 ## Backup and restore
 
-Backups use `mongodump` inside the `mongo` container, authenticated as root. Store archives off the server.
+Backups use `pg_dump` inside the `postgres` container, as the superuser on the local socket. Store backups off the server.
 
-Backup:
+Backup (custom format, compressed):
 
 ```bash
-set -a; . ./.env; set +a
 mkdir -p backups
-dc exec -T mongo sh -c 'mongodump --quiet --archive --gzip \
-  -u "$MONGO_INITDB_ROOT_USERNAME" -p "$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin \
-  --db "$MONGO_APP_DB"' > "backups/formflow-$(date -u +%Y%m%dT%H%M%SZ).archive.gz"
+dc exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --format=custom --no-owner' \
+  > "backups/formflow-$(date -u +%Y%m%dT%H%M%SZ).dump"
 ```
 
-The root credentials are read from the container's own environment, so they never appear on the host command line.
-
-Check a backup:
+Check a backup (lists its contents without touching the database):
 
 ```bash
 ls -lh backups/
-dc exec -T mongo sh -c 'mongorestore --quiet --archive --gzip --dryRun \
-  -u "$MONGO_INITDB_ROOT_USERNAME" -p "$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin' \
-  < backups/<file>.archive.gz && echo "archive readable"
+dc exec -T postgres pg_restore --list < backups/<file>.dump | head
 ```
 
-Restore (adds documents; existing documents with the same `_id` are kept):
+Restore into a fresh, empty stack (new volume): start the stack once so the migrations create the tables, then load the rows only:
 
 ```bash
-dc exec -T mongo sh -c 'mongorestore --quiet --archive --gzip \
-  -u "$MONGO_INITDB_ROOT_USERNAME" -p "$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin' \
-  < backups/<file>.archive.gz
+dc exec -T postgres sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --data-only --schema=public --disable-triggers --single-transaction' \
+  < backups/<file>.dump
 ```
 
-Documents that already exist are reported as "failed to restore" (duplicate `_id`); that is expected and harmless. To replace the database contents instead, add `--drop` to `mongorestore`. That deletes the current collections first; take a fresh backup before doing it.
+`--schema=public` restores the application tables only; the migration records were already written by the new stack's migrate run. `--single-transaction` means a failed restore changes nothing. Restoring into a database that already has rows fails on duplicate ids, by design. To replace the contents instead, stop the backend, take a fresh backup, then empty the tables (`TRUNCATE submissions, admin_sessions, admin_users;` as the superuser) and restore. That deletes the current data, so never skip the fresh backup.
+
+## Moving data from MongoDB
+
+FormFlow used MongoDB until 2026-12-07. A stack that still has data in the `formflow_mongo_data` volume copies it once into PostgreSQL. Nothing here deletes anything.
+
+1. Update the code and `.env` (the `POSTGRES_*` and `DB_*` settings from `.env.example`), then start the new stack: `dc up -d --build`. The old `mongo` container, if it still runs, keeps running untouched.
+2. Export the MongoDB data as canonical Extended JSON. If the old `mongo` container still runs:
+
+```bash
+umask 077
+docker exec formflow-mongo-1 sh -c 'mongosh --quiet -u "$MONGO_APP_USER" -p "$MONGO_APP_PASSWORD" \
+  --authenticationDatabase "$MONGO_APP_DB" "$MONGO_APP_DB" --eval "print(EJSON.stringify({
+    submissions: db.submissions.find().sort({ createdAt: 1 }).toArray(),
+    admin_users: db.admin_users.find().sort({ createdAt: 1 }).toArray() }, { relaxed: false }))"' > mongo-export.json
+```
+
+   If it no longer runs, start a temporary MongoDB on the old volume with no network at all (it needs no password then, and nothing can reach it), export, and remove the temporary container:
+
+```bash
+docker run -d --name formflow-mongo-export --network none -v formflow_mongo_data:/data/db mongo:8.0.38-noble
+sleep 5
+docker exec formflow-mongo-export mongosh --quiet formflow --eval 'print(EJSON.stringify({
+  submissions: db.submissions.find().sort({ createdAt: 1 }).toArray(),
+  admin_users: db.admin_users.find().sort({ createdAt: 1 }).toArray() }, { relaxed: false }))' > mongo-export.json
+docker rm -f formflow-mongo-export      # removes the temporary container only; the volume stays
+```
+
+3. Dry run (every row goes through the table constraints, then everything is rolled back):
+
+```bash
+dc exec -T backend node scripts/import-mongo-export.js --dry-run < mongo-export.json
+```
+
+4. Import, keeping the map from old ObjectIds to new UUIDs:
+
+```bash
+dc exec -T backend node scripts/import-mongo-export.js --map < mongo-export.json > id-map-mongo-to-postgres.csv
+```
+
+   It prints how many messages and accounts were added, and "Verified" when every exported record is in PostgreSQL. Running it again adds nothing. Admin passwords keep working; admins sign in again because sessions are not copied.
+5. Check the admin console, then keep `mongo-export.json` and the map with your backups (they contain personal data: store them like a backup, readable only by you).
+6. Stop the old container: `docker stop formflow-mongo-1`. Remove the container and, much later, the volume only when you are sure you no longer need them: `docker rm formflow-mongo-1`, then `docker volume rm formflow_mongo_data`. **The volume removal cannot be undone.** Take a `mongodump` backup first (see the git history of this runbook for the MongoDB backup commands).
 
 ## Deploy by tag
 
@@ -174,27 +226,72 @@ curl -s http://localhost/api/version     # confirm the previous commit is live
 
 Do not run migrations backwards. Migrations are additive and backward compatible, so the previous release works with the newer schema. If a migration ever is not backward compatible, its pull request must document the manual rollback steps.
 
+## Admin console
+
+The admin console is at `http://<host>/admin`. Staff sign in there to see every message: who sent it, when, that it was delivered, and whether it has been opened. It is read only, apart from recording who opened a message first. There is no sign up page: accounts are managed from the command line on the server.
+
+### Create the first account
+
+```bash
+dc exec backend node src/admin.js create <username>
+```
+
+Type the password twice at the hidden prompt (at least 12 characters; nothing is shown while you type). Usernames are 3 to 64 characters: lowercase letters, digits, dot, underscore or hyphen. Then open `/admin` and sign in.
+
+### Manage accounts
+
+| Task | Command |
+|---|---|
+| List accounts, with status and last sign in | `dc exec backend node src/admin.js list` |
+| Set a new password (also signs that account out everywhere) | `dc exec backend node src/admin.js reset-password <username>` |
+| Block an account (ends its sessions at once) | `dc exec backend node src/admin.js disable <username>` |
+| Allow it again | `dc exec backend node src/admin.js enable <username>` |
+
+Run these from the project folder while the stack is up. For scripts, pipe the password on standard input instead of typing it: `printf '%s\n' "$NEW_PASSWORD" | dc exec -T backend node src/admin.js reset-password <username>`. Never pass a password as a command line argument.
+
+Without Docker: `cd backend && npm run admin -- create <username>` (uses `backend/.env`).
+
+### Settings
+
+| Variable in `.env` | Default | Meaning |
+|---|---|---|
+| `SESSION_TTL_HOURS` | `8` | How long a sign in lasts |
+| `SESSION_COOKIE_SECURE` | `auto` | `auto` marks the cookie `Secure` when the request came in over HTTPS. Set `true` once the site is only served over HTTPS |
+| `LOGIN_RATE_LIMIT_MAX` | `10` | Failed sign in attempts allowed per IP address every 15 minutes |
+
+After changing them, run `dc up -d` to recreate the backend.
+
+### What is recorded
+
+1. Sessions live in the `admin_sessions` table as SHA-256 hashes of the cookie token. Expired sessions are never accepted and are deleted at the next sign in.
+2. The first time an admin opens a message, `readAt` and `readBy` are stored on it. Opening it again changes nothing.
+3. The backend log records each sign in, failed sign in, sign out, message viewed and export, with the admin username and request id. Message content and sender emails are never logged.
+
+### Locked out
+
+1. "Too many sign in attempts": wait 15 minutes, or restart the backend (`dc restart backend`) to clear the in memory counter.
+2. Forgotten password: run `reset-password` as shown above.
+3. All admins lost: run `create` with a new username. Access to the server is the root of trust.
+
 ## Credentials
 
-* MongoDB creates users only on the first start with an empty volume. Changing `.env` afterwards does not change existing passwords.
-* Rotate the app user password:
+1. PostgreSQL creates the roles only on the first start with an empty volume. Changing `.env` afterwards does not change existing passwords.
+2. Rotate the app role password (you type the new password twice at a prompt):
 
 ```bash
-dc exec mongo sh -c 'mongosh --quiet -u "$MONGO_INITDB_ROOT_USERNAME" -p "$MONGO_INITDB_ROOT_PASSWORD" \
-  --authenticationDatabase admin "$MONGO_APP_DB" --eval "db.changeUserPassword(\"$MONGO_APP_USER\", passwordPrompt())"'
+dc exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "\password $DB_APP_USER"'
 ```
 
-Then update `MONGO_APP_PASSWORD` in `.env` and run `dc up -d` (recreates the backend with the new value). The same applies to the migration user with `MONGO_MIGRATE_USER` and `MONGO_MIGRATE_PASSWORD`.
+Then update `DB_APP_PASSWORD` in `.env` and run `dc up -d` (recreates the backend with the new value). The same applies to the migration role with `DB_MIGRATE_USER` and `DB_MIGRATE_PASSWORD`. `\password` sends only a hash to the server, so the new password never appears in any log.
 
-* Add missing users to an existing volume (for example the migration user, introduced after the first deploy). The init script is idempotent and leaves existing users unchanged:
+3. Add missing roles or grants to an existing volume. The first start script is safe to run again and leaves existing roles and passwords unchanged:
 
 ```bash
-dc up -d mongo     # recreates mongo so it sees the current .env values; data is kept
-dc exec -T mongo sh -c 'mongosh --quiet -u "$MONGO_INITDB_ROOT_USERNAME" -p "$MONGO_INITDB_ROOT_PASSWORD" \
-  --authenticationDatabase admin /docker-entrypoint-initdb.d/01-create-app-user.js'
+dc up -d postgres     # recreates postgres so it sees the current .env values; data is kept
+dc exec -T postgres sh /docker-entrypoint-initdb.d/01-create-roles.sh
 ```
 
-* In `.env`, a literal `$` in a password must be written as `$$`. Other special characters (`@ : / % #`) are fine: the backend URL encodes credentials.
+4. In `.env`, a literal `$` in a password must be written as `$$`. Other special characters are fine: the backend passes the password to the driver as is.
 
 ## Troubleshooting
 
@@ -202,7 +299,12 @@ dc exec -T mongo sh -c 'mongosh --quiet -u "$MONGO_INITDB_ROOT_USERNAME" -p "$MO
 |---|---|---|
 | `migrate` exits 1 | `dc logs migrate` | Database unreachable or wrong migration user credentials. Fix `.env`, then `dc up -d`. |
 | Backend never becomes healthy | `dc logs backend` | Invalid configuration: the process prints `Invalid configuration` and the variable name, then exits 1. |
-| `/api/health` returns 503 degraded | `dc ps mongo`, `dc logs mongo` | MongoDB down or unhealthy. Start it with `dc start mongo`; the backend reconnects by itself. |
+| `/api/health` returns 503 degraded | `dc ps postgres`, `dc logs postgres` | PostgreSQL down or unhealthy. Start it with `dc start postgres`; the backend reconnects by itself. |
 | Website shows "temporarily unavailable" | `curl -i http://localhost/api/health` | Backend or database down (see the two rows above). |
 | 429 for a single user | `RATE_LIMIT_*` in `.env` | Many submissions from one IP. Behind an additional proxy, set `TRUST_PROXY` to the number of proxies so client IPs are correct. |
 | Port 80 already in use | `ss -ltn` | Another web server owns port 80. Set `HTTP_PORT` in `.env`. |
+| Creating an admin says "The admin tables do not exist yet" | `dc logs migrate` | The migrations have not run. Run `dc run --rm migrate`. |
+| `migrate` exits 1 with "was changed after it was applied" | `git diff backend/migrations` | An applied migration file was edited. Restore it from git and put the change in a new migration. |
+| Backend logs `password authentication failed` | `.env` | The `DB_*_PASSWORD` values no longer match the roles (they are only set on the first start). See Credentials. |
+| Admins are signed out straight after signing in | Browser address bar | The site is opened over plain HTTP but `SESSION_COOKIE_SECURE=true`. Use HTTPS, or set it back to `auto`. |
+| Admin console shows "Your session has ended" | `SESSION_TTL_HOURS` | The session expired, the password was reset, or the account was disabled. Sign in again. |
