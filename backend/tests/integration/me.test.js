@@ -64,24 +64,49 @@ afterAll(async () => {
   await server?.destroy();
 });
 
-describe('linking new messages to the signed in sender', () => {
-  it('links a message sent with a user session, and keeps anonymous messages anonymous', async () => {
-    const signedIn = await request(ctx.app).post('/api/submissions').set('Cookie', ada.cookie).send(VALID);
-    expect(signedIn.status).toBe(201);
-    expect(Object.keys(signedIn.body).sort()).toEqual(['createdAt', 'email', 'id', 'message', 'name']);
-    const anonymous = await request(ctx.app).post('/api/submissions').send(VALID);
-    expect(anonymous.status).toBe(201);
+describe('only signed in users can send a message', () => {
+  const send = () => request(ctx.app).post('/api/submissions').set('Content-Type', 'application/json');
+  const stored = async () => (await sql('SELECT count(*)::int AS n FROM submissions')).rows[0].n;
 
-    const { rows } = await sql('SELECT id, user_id FROM submissions WHERE id = ANY($1::uuid[])', [[signedIn.body.id, anonymous.body.id]]);
-    const owner = Object.fromEntries(rows.map((r) => [r.id, r.user_id]));
-    expect(owner[signedIn.body.id]).toBe(ada.id);
-    expect(owner[anonymous.body.id]).toBeNull();
+  it('links a message sent with a user session to that account', async () => {
+    const signedIn = await send().set('Cookie', ada.cookie).send(VALID);
+    expect(signedIn.status).toBe(201);
+    expect(signedIn.headers['cache-control']).toBe('no-store');
+    expect(Object.keys(signedIn.body).sort()).toEqual(['createdAt', 'email', 'id', 'message', 'name']);
+    const { rows } = await sql('SELECT user_id FROM submissions WHERE id = $1', [signedIn.body.id]);
+    expect(rows[0].user_id).toBe(ada.id);
+  });
+
+  it.each([
+    ['no session', null],
+    ['an unknown or expired session', `${USER_COOKIE}=${WELL_FORMED_TOKEN}`],
+    ['a staff session (another realm)', () => adminCookie],
+  ])('refuses a message with %s and stores nothing', async (_label, cookie) => {
+    const before = await stored();
+    const req = send();
+    const value = typeof cookie === 'function' ? cookie() : cookie;
+    if (value) req.set('Cookie', value);
+    const res = await req.send(VALID);
+    expect(res.status).toBe(401);
+    expect(res.body.error.code).toBe('UNAUTHORIZED');
+    expect(await stored()).toBe(before);
+  });
+
+  it('checks the session before reading the body', async () => {
+    const res = await request(ctx.app).post('/api/submissions').set('Content-Type', 'text/plain').send('hello');
+    expect(res.status).toBe(401);
+  });
+
+  it('refuses a cross site request even with a valid session', async () => {
+    const before = await stored();
+    const res = await send().set('Cookie', ada.cookie).set('Sec-Fetch-Site', 'cross-site').send(VALID);
+    expect(res.status).toBe(403);
+    expect(await stored()).toBe(before);
   });
 
   it('never takes the account from the request body', async () => {
     for (const field of ['user_id', 'userId']) {
-      const res = await request(ctx.app)
-        .post('/api/submissions')
+      const res = await send()
         .set('Cookie', bob.cookie)
         .send({ ...VALID, [field]: ada.id });
       expect(res.status).toBe(400);
@@ -89,13 +114,6 @@ describe('linking new messages to the signed in sender', () => {
     }
     const { rows } = await sql('SELECT count(*)::int AS n FROM submissions WHERE user_id = $1', [bob.id]);
     expect(rows[0].n).toBe(0);
-  });
-
-  it('treats an unknown or expired session as anonymous instead of refusing the message', async () => {
-    const res = await request(ctx.app).post('/api/submissions').set('Cookie', `${USER_COOKIE}=${WELL_FORMED_TOKEN}`).send(VALID);
-    expect(res.status).toBe(201);
-    const { rows } = await sql('SELECT user_id FROM submissions WHERE id = $1', [res.body.id]);
-    expect(rows[0].user_id).toBeNull();
   });
 });
 

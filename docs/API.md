@@ -94,13 +94,14 @@ Cache-Control: no-store
 
 ### `POST /api/submissions`
 
-Stores a contact form submission.
+Stores a contact form submission from a signed in user (D-66).
 
 Request requirements:
 
-1. `Content-Type: application/json` (a `charset=utf-8` parameter is accepted).
-2. Body is a JSON object with exactly these fields. Unknown fields are rejected.
-3. Every value must be a string. Objects, arrays, numbers, booleans and `null` are rejected, which blocks operator injection such as `{"email": {"$gt": ""}}`.
+1. A valid user session cookie (`ff_user_session`). Without one, or with an expired, revoked or unknown one, the answer is `401 UNAUTHORIZED` "Please sign in to continue" and nothing is stored. A staff session is not a user session. The session is checked before the body is read, and a request from another site gets `403 FORBIDDEN`, as on `/api/auth`.
+2. `Content-Type: application/json` (a `charset=utf-8` parameter is accepted).
+3. Body is a JSON object with exactly these fields. Unknown fields are rejected.
+4. Every value must be a string. Objects, arrays, numbers, booleans and `null` are rejected, which blocks operator injection such as `{"email": {"$gt": ""}}`.
 
 | Field | Normalisation (applied before checks) | Rules |
 |---|---|---|
@@ -391,7 +392,7 @@ The log line holds the admin's username and the two counts, never ids or message
 
 ## User accounts API
 
-Visitors may create an account to follow their own messages. Accounts are optional: `POST /api/submissions` works without one. User accounts are separate from staff accounts: their own tables (`users`, `user_sessions`), their own cookie, and neither kind of session is accepted by the other's endpoints.
+Visitors need an account to send a message: `POST /api/submissions` answers `401` without a user session (D-66). User accounts are separate from staff accounts: their own tables (`users`, `user_sessions`), their own cookie, and neither kind of session is accepted by the other's endpoints.
 
 Rules for every route under `/api/auth`:
 
@@ -486,7 +487,7 @@ Newest activity first. `userAgentLabel` is only a browser and operating system f
 
 ### Linking messages to an account
 
-`POST /api/submissions` works as before. When the request carries a valid user session cookie, the new message is linked to that account (`user_id`). Without a session, or with an expired, revoked or unknown one, the message is stored anonymously and nothing is refused. The account is never taken from the body: `user_id`, `userId` or any other extra field is rejected with `400 VALIDATION_ERROR`, as before. Messages sent before an account existed are never linked, not even when the email address matches.
+`POST /api/submissions` needs a valid user session (D-66), and every new message is linked to that account (`user_id`). Without a session the request is refused with `401` and nothing is stored. Messages stored anonymously before this rule stay anonymous. The account is never taken from the body: `user_id`, `userId` or any other extra field is rejected with `400 VALIDATION_ERROR`, as before. Messages sent before an account existed are never linked, not even when the email address matches.
 
 ### Email verification
 

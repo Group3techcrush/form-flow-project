@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { submitContact } from '../api/client.js'
 import { errorMessageFor } from '../api/messages.js'
+import { useApiContext } from '../hooks/apiContext.js'
 import { FIELDS, LIMITS } from '../validation/limits.js'
 import { normalize, validate, validateField } from '../validation/validate.js'
 import { Button, ErrorSummary, TextField } from './ui/index.js'
@@ -13,7 +14,8 @@ const LABELS = Object.freeze({ name: 'Name', email: 'Email', message: 'Message' 
  * `initialValues` prefills fields (the dashboard passes the account's name and
  * email); after a successful send the message is cleared and the prefill kept.
  * `onSent(stored)` receives the stored message (with its id) so the caller can
- * link to it.
+ * link to it. Sending needs a user session: when it has ended (401) the realm's
+ * onUnauthorized takes the person back to sign in.
  */
 export default function ContactForm({ initialValues = EMPTY, onSent, title = 'Send us a message' }) {
   const [start] = useState(() => ({ ...EMPTY, ...initialValues }))
@@ -26,6 +28,7 @@ export default function ContactForm({ initialValues = EMPTY, onSent, title = 'Se
   const inFlight = useRef(false) // guards against double submits before React re-renders
   const abortRef = useRef(null)
   const formRef = useRef(null)
+  const { onUnauthorized } = useApiContext()
 
   useEffect(() => () => abortRef.current?.abort(), [])
 
@@ -81,6 +84,12 @@ export default function ContactForm({ initialValues = EMPTY, onSent, title = 'Se
       onSent?.(stored)
     } catch (err) {
       if (abortRef.current?.signal.aborted && err?.name === 'AbortError') return // unmounted
+      if (err?.code === 'UNAUTHORIZED') {
+        setStatus('idle')
+        setStatusText('')
+        onUnauthorized()
+        return
+      }
       const serverFieldErrors = {}
       for (const f of FIELDS) if (err?.fieldErrors?.[f]) serverFieldErrors[f] = err.fieldErrors[f]
       setErrors(serverFieldErrors)

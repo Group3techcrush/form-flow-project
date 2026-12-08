@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Root from './Root.jsx'
@@ -97,12 +97,10 @@ it('the helper reports real problems', async () => {
 })
 
 describe('public pages', () => {
-  it('home page with the contact form, also after a failed submit', async () => {
+  it('home page with the sign in prompt', async () => {
     mockApi({ 'GET /api/version': userRoutes['GET /api/version'] })
     open('/')
-    await screen.findByRole('button', { name: /Send message/ }, { timeout: 3000 })
-    await scan()
-    await userEvent.setup().click(screen.getByRole('button', { name: /Send message/ }))
+    await screen.findByRole('link', { name: 'Sign in and write a message' }, { timeout: 3000 })
     await scan()
   })
 
@@ -141,6 +139,15 @@ describe('user dashboard', () => {
     await screen.findByRole('heading', { name: heading, level: 1 }, { timeout: 3000 })
     // Wait until the data views have finished loading.
     await screen.findAllByText(/Ada|invoice|Chrome on Linux|read/i)
+    await scan()
+  })
+
+  it('new message form after a failed submit', async () => {
+    mockApi(userRoutes)
+    open('/dashboard/new')
+    const message = await screen.findByLabelText(/^Message/, {}, { timeout: 3000 })
+    await userEvent.setup().click(screen.getByRole('button', { name: /Send message/ }))
+    await waitFor(() => expect(message).toHaveAttribute('aria-invalid', 'true'))
     await scan()
   })
 

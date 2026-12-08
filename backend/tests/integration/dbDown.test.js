@@ -1,10 +1,13 @@
 import request from 'supertest';
 import { afterAll, describe, expect, it } from 'vitest';
 import { freePort } from '../helpers/postgres.js';
-import { VALID, buildRealApp, startPostgres } from '../helpers/realApp.js';
+import { VALID, buildRealApp, signInUser, startPostgres } from '../helpers/realApp.js';
 
 const SECRET = 'S3cretPassw0rd';
-const post = (app) => request(app).post('/api/submissions').set('Content-Type', 'application/json').send(VALID);
+// Sending needs a user session, so even a well formed but unknown token makes the API ask the database.
+const UNCHECKED_COOKIE = `ff_user_session=${'A'.repeat(43)}`;
+const post = (app, cookie = UNCHECKED_COOKIE) =>
+  request(app).post('/api/submissions').set('Cookie', cookie).set('Content-Type', 'application/json').send(VALID);
 
 async function waitFor(fn, timeoutMs = 15000, stepMs = 100) {
   const end = Date.now() + timeoutMs;
@@ -71,13 +74,14 @@ describe('database outage after startup', () => {
     const { app, db } = await buildRealApp({ url: await pg.createDatabase('formflow') });
     cleanup.push(() => db.disconnect());
 
-    expect((await post(app)).status).toBe(201);
+    const { cookie } = await signInUser(app);
+    expect((await post(app, cookie)).status).toBe(201);
 
     await pg.stop();
 
     expect((await request(app).get('/api/health')).status).toBe(503);
     const started = Date.now();
-    const down = await post(app);
+    const down = await post(app, cookie);
     expect(Date.now() - started).toBeLessThan(3000);
     expect(down.status).toBe(503);
     expect(down.body.error.code).toBe('SERVICE_UNAVAILABLE');
@@ -85,6 +89,6 @@ describe('database outage after startup', () => {
     await pg.start(); // same port and data, as when a container restarts
     const recovered = await waitFor(async () => (await request(app).get('/api/health')).status === 200);
     expect(recovered).toBe(true);
-    expect((await post(app)).status).toBe(201);
+    expect((await post(app, cookie)).status).toBe(201);
   });
 });

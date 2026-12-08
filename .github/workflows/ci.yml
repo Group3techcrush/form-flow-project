@@ -108,13 +108,11 @@ jobs:
           set -euo pipefail
           curl -fsS http://localhost/ | grep -q '<div id="root">'
           curl -fsS http://localhost/api/version | grep -q "\"commit\":\"${GITHUB_SHA}\""
+          # Only signed in users can send a message (D-66).
           code=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://localhost/api/submissions \
             -H 'Content-Type: application/json' \
             -d '{"name":"CI Bot","email":"ci@example.com","message":"Smoke test from GitHub Actions."}')
-          test "$code" = 201
-          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://localhost/api/submissions \
-            -H 'Content-Type: application/json' -d '{"name":"","email":"bad"}')
-          test "$code" = 400
+          test "$code" = 401
           test "$(docker inspect -f '{{.State.ExitCode}}' formflow-migrate-1)" = 0
       - name: User accounts work through Nginx
         run: |
@@ -131,6 +129,7 @@ jobs:
           test "$(api -X POST http://localhost/api/submissions -H 'Content-Type: application/json' \
             -d '{"name":"CI User","email":"ci.user@example.com","message":"Signed in smoke test message."}')" = 201
           curl -fsS -b jar http://localhost/api/me/submissions | grep -q 'Signed in smoke test message.'
+          test "$(api -X POST http://localhost/api/submissions -H 'Content-Type: application/json' -d '{"name":"","email":"bad"}')" = 400
           test "$(api 'http://localhost/api/me/stats?tz=UTC')" = 200
           test "$(api http://localhost/api/me/activity)" = 200
           test "$(api http://localhost/api/auth/sessions)" = 200

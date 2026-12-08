@@ -4,7 +4,8 @@ import { createSubmissionController } from '../controllers/submissionController.
 import { createVersionController } from '../controllers/versionController.js';
 import { methodNotAllowed } from '../middleware/notFound.js';
 import { requireJson } from '../middleware/requireJson.js';
-import { optionalUser } from '../middleware/auth.js';
+import { noStore, rejectCrossSite, requireUser } from '../middleware/auth.js';
+import { Capabilities, requireCapability } from '../auth/permissions.js';
 import { createSubmissionService } from '../services/submissionService.js';
 import { createUserAuthService } from '../services/userAuthService.js';
 import { createAdminRouter } from './admin.js';
@@ -27,19 +28,23 @@ export function createApiRouter({
   const version = createVersionController({ config });
   const submissions = createSubmissionController({ service: createSubmissionService({ db }) });
   const readOnly = methodNotAllowed(['GET', 'HEAD']);
-  // One user session service for sign in, the dashboard and linking new messages to their sender.
+  // One user session service for sign in, the dashboard and sending messages.
   const userAuth = createUserAuthService({ db, sessionTtlMs: config.auth.sessionTtlMs });
 
   router.route('/health/live').get(health.live).all(readOnly);
   router.route('/health').get(health.health).all(readOnly);
   router.route('/version').get(version.version).all(readOnly);
 
+  // Only signed in users may send a message (DECISIONS D-66). The session is
+  // checked before the body is read, and the message is linked to that account.
   const postPipeline = [
     ...(submissionLimiter ? [submissionLimiter] : []),
+    noStore,
+    rejectCrossSite(config.isDevelopment ? config.corsOrigins : []),
+    requireUser(userAuth),
+    requireCapability(Capabilities.OWN_SUBMISSIONS_CREATE),
     requireJson,
     express.json({ limit: JSON_BODY_LIMIT, strict: true }),
-    // A signed in sender's message is linked to their account; everyone else stays anonymous.
-    optionalUser(userAuth),
     submissions.create,
   ];
   router.route('/submissions').post(...postPipeline).all(methodNotAllowed(['POST']));

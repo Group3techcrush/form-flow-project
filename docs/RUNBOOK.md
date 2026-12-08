@@ -277,7 +277,7 @@ After changing them, run `dc up -d` to recreate the backend.
 
 ## User accounts
 
-Visitors can register at `/register` (accounts are optional; the contact form works without one). A signed in person has their own dashboard at `/dashboard`: their messages and whether staff have read them, their activity, and settings at `/account` (name, theme, time zone, password, sessions, account deletion). They only ever see their own data.
+Visitors register at `/register`; only signed in users can send a message (D-66). A signed in person has their own dashboard at `/dashboard`: their messages and whether staff have read them, their activity, and settings at `/account` (name, theme, time zone, password, sessions, account deletion). They only ever see their own data.
 
 ### Managing user accounts
 

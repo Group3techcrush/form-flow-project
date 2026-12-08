@@ -70,7 +70,7 @@ src/
 
 ## User dashboard
 
-Accounts are optional. `/register` creates one and signs in; `/login` signs in and returns to the page that was asked for. Signed in pages:
+Sending a message needs an account (D-66): the public page links to sign in and registration. `/register` creates one and signs in; `/login` signs in and returns to the page that was asked for. Signed in pages:
 
 1. `/dashboard`: greeting, numbers (sent, unread by staff, read, average time until read), a weekly chart and the latest five messages.
 2. `/dashboard/submissions` and `/dashboard/submissions/<id>`: search, status and date filters in the address bar, keyset paging, and the full message with its time in the person's time zone, delivery and read status.

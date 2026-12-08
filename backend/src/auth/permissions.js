@@ -12,6 +12,7 @@ export const Realms = Object.freeze({ USER: 'user', STAFF: 'staff' });
 
 export const Capabilities = Object.freeze({
   // End users: their own data only.
+  OWN_SUBMISSIONS_CREATE: 'submissions:create:own',
   OWN_SUBMISSIONS_READ: 'submissions:read:own',
   OWN_STATS_READ: 'stats:read:own',
   OWN_ACTIVITY_READ: 'activity:read:own',
@@ -28,7 +29,7 @@ const C = Capabilities;
 
 const ROLE_CAPABILITIES = Object.freeze({
   [Realms.USER]: Object.freeze({
-    user: [C.OWN_SUBMISSIONS_READ, C.OWN_STATS_READ, C.OWN_ACTIVITY_READ],
+    user: [C.OWN_SUBMISSIONS_CREATE, C.OWN_SUBMISSIONS_READ, C.OWN_STATS_READ, C.OWN_ACTIVITY_READ],
   }),
   [Realms.STAFF]: Object.freeze({
     admin: [
