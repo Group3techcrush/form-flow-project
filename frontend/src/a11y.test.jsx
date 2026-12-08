@@ -193,6 +193,15 @@ describe('admin console', () => {
     await scan()
   })
 
+  it('collapsed sidebar with its toggle in the top bar', async () => {
+    window.localStorage.setItem('formflow-sidebar-collapsed', 'true')
+    mockApi(adminRoutes)
+    open('/admin/users')
+    await screen.findByRole('button', { name: 'Expand sidebar' }, { timeout: 3000 })
+    await screen.findAllByText(/Ada Lovelace/)
+    await scan()
+  })
+
   it('deactivate confirmation', async () => {
     mockApi(adminRoutes)
     open(`/admin/users/${ACCOUNT_ID}`)

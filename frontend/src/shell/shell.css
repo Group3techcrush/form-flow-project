@@ -108,14 +108,21 @@
 .shell-nav--sidebar {
   display: none;
 }
+/* The sidebar toggle replaces the menu button on wide screens. */
+.shell-topbar__sidebar {
+  display: none;
+}
 @media (min-width: 64rem) {
   .shell-topbar__menu {
     display: none;
   }
+  .shell-topbar__sidebar {
+    display: inline-flex;
+    position: relative;
+  }
   .shell-nav--sidebar {
     display: flex;
     flex-direction: column;
-    justify-content: space-between;
     gap: var(--space-4);
     position: sticky;
     top: var(--topbar-height);
@@ -130,19 +137,52 @@
   }
   .shell--collapsed .shell-nav--sidebar {
     width: var(--sidebar-collapsed);
+    overflow: visible; /* lets the labels show beside the icons */
   }
-  .shell--collapsed .shell-nav__link {
+  .shell--collapsed .shell-nav--sidebar .shell-nav__link {
+    position: relative;
     justify-content: center;
     padding: var(--space-2);
   }
-}
-.shell-nav__collapse {
-  justify-content: flex-start;
-  color: var(--text-muted);
-  font-weight: var(--weight-medium);
-}
-.shell--collapsed .shell-nav__collapse {
-  justify-content: center;
+  /* Collapsed: the label is a tooltip beside the icon, shown on hover and keyboard focus.
+     It stays in the accessibility tree, so the link keeps its name. */
+  .shell--collapsed .shell-nav--sidebar .shell-nav__label,
+  .shell-topbar__sidebar[data-tooltip]::after {
+    position: absolute;
+    top: 50%;
+    left: calc(100% + var(--space-2));
+    z-index: 30;
+    padding: var(--space-1) var(--space-2);
+    border-radius: var(--radius-sm);
+    background: var(--text);
+    color: var(--bg);
+    font-size: var(--text-sm);
+    font-weight: var(--weight-medium);
+    white-space: nowrap;
+    box-shadow: var(--shadow-md);
+    opacity: 0;
+    pointer-events: none;
+    transform: translate(-4px, -50%);
+    transition:
+      opacity var(--duration) var(--ease),
+      transform var(--duration) var(--ease);
+  }
+  .shell-topbar__sidebar[data-tooltip]::after {
+    content: attr(data-tooltip);
+    top: calc(100% + var(--space-2));
+    left: 0;
+    transform: translateY(-4px);
+  }
+  .shell--collapsed .shell-nav--sidebar .shell-nav__link:hover .shell-nav__label,
+  .shell--collapsed .shell-nav--sidebar .shell-nav__link:focus-visible .shell-nav__label {
+    opacity: 1;
+    transform: translate(0, -50%);
+  }
+  .shell-topbar__sidebar:hover::after,
+  .shell-topbar__sidebar:focus-visible::after {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .shell-main {

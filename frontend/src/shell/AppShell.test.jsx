@@ -54,10 +54,17 @@ describe('AppShell', () => {
   it('collapses the sidebar to icons, keeps names for screen readers and remembers it', async () => {
     const user = userEvent.setup()
     const { unmount } = render(shell())
-    await user.click(screen.getByRole('button', { name: 'Collapse sidebar' }))
-    const toggle = screen.getByRole('button', { name: 'Expand sidebar' })
+    // The toggle sits at the start of the top bar, not at the foot of the sidebar.
+    const banner = screen.getByRole('banner')
+    await user.click(within(banner).getByRole('button', { name: 'Collapse sidebar' }))
+    const toggle = within(banner).getByRole('button', { name: 'Expand sidebar' })
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(toggle).toHaveAttribute('aria-controls', 'shell-sidebar')
+    expect(toggle).toHaveAttribute('data-tooltip', 'Expand sidebar')
     const nav = screen.getByRole('navigation', { name: 'Dashboard navigation' })
+    expect(nav).toHaveAttribute('id', 'shell-sidebar')
+    expect(within(nav).queryByRole('button')).not.toBeInTheDocument()
+    // Collapsed, each label is a tooltip that still names the link.
     expect(within(nav).getByRole('link', { name: 'Messages' })).toBeInTheDocument()
     unmount()
     render(shell())
