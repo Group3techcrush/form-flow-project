@@ -1,0 +1,2 @@
+# Keep shell scripts compatible with Linux containers
+*.sh text eol=lf
