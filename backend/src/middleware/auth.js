@@ -58,24 +58,3 @@ export function requireUser(authService) {
     next();
   };
 }
-
-/**
- * Use a user session when there is a valid one, and carry on anonymously when
- * there is none (no cookie, expired, revoked or disabled). Only a database error
- * stops the request, and only when a cookie was actually sent.
- */
-export function optionalUser(authService) {
-  return async function optionalUserSession(req, res, next) {
-    const token = readUserSessionToken(req);
-    if (!token) {
-      next();
-      return;
-    }
-    const session = await authService.resolve(token);
-    if (session) {
-      req.user = session;
-      req.principal = makePrincipal(Realms.USER, { id: session.userId, role: session.user.role });
-    }
-    next();
-  };
-}

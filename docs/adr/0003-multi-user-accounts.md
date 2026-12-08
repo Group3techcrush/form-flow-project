@@ -7,7 +7,7 @@
 
 ## Context
 
-Until now FormFlow had two kinds of people: anonymous visitors who send a message, and staff who read every message in the admin console. The owner asked that each person can have an account with a dashboard of their own (their messages, whether staff have read them, their activity and their settings), and that staff can manage those accounts from the admin console. The public contact form must keep working without an account.
+Until now FormFlow had two kinds of people: anonymous visitors who send a message, and staff who read every message in the admin console. The owner asked that each person can have an account with a dashboard of their own (their messages, whether staff have read them, their activity and their settings), and that staff can manage those accounts from the admin console. The public contact form must keep working without an account. (Changed later: see the amendment at the end.)
 
 The main risks of such a change are a user reaching staff data, one user reaching another user's data, accounts being claimed through someone else's email address, and personal data ending up in logs.
 
@@ -31,6 +31,10 @@ The main risks of such a change are a user reaching staff data, one user reachin
 3. Cost: two session systems and two sign in pages to maintain. Shared code (password hashing, rate limits, the cross site check) keeps the duplication small.
 4. Cost: older anonymous messages cannot be claimed by their author until email verification exists. This is deliberate (D-42) and listed as a known limitation.
 5. Operations: three migrations (0001 to 0003) add the user tables and preferences. They only add tables and columns, but the production database must be backed up with `pg_dump` before they run (docs/RUNBOOK.md).
+
+## Amendment (2026-12-08): sending needs an account
+
+The owner asked that only registered users can send a message. `POST /api/submissions` now requires a user session and answers `401` without one, and the public page links to sign in and registration in place of the form (D-66). Point 4 above still holds for messages stored before this change: they stay anonymous and are never linked by email.
 
 ## Alternatives considered
 

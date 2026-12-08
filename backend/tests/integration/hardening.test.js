@@ -2,7 +2,7 @@ import { Writable } from 'node:stream';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { buildAppWithFakeDb } from '../helpers/testApp.js';
-import { VALID, buildRealApp, startPostgres } from '../helpers/realApp.js';
+import { VALID, buildRealApp, signInUser, startPostgres } from '../helpers/realApp.js';
 
 let pg;
 let url;
@@ -14,13 +14,16 @@ const logSink = new Writable({
     cb();
   },
 });
-const post = (app, body) => request(app).post('/api/submissions').set('Content-Type', 'application/json').send(body);
+let sender; // a signed in user: only they may send messages
+const post = (app, body, cookie = sender.cookie) =>
+  request(app).post('/api/submissions').set('Cookie', cookie).set('Content-Type', 'application/json').send(body);
 const count = async () => (await ctx.db.pool.query('SELECT count(*)::int AS n FROM submissions')).rows[0].n;
 
 beforeAll(async () => {
   pg = await startPostgres();
   url = await pg.createDatabase('formflow');
   ctx = await buildRealApp({ url, logDestination: logSink });
+  sender = await signInUser(ctx.app);
 });
 afterAll(async () => {
   await ctx?.db.disconnect();
@@ -71,19 +74,20 @@ describe('request parsing limits', () => {
     ['application/x-www-form-urlencoded', 'name=John'],
     ['multipart/form-data; boundary=x', '--x--'],
   ])('returns 415 for Content-Type %s', async (type, body) => {
-    const res = await request(ctx.app).post('/api/submissions').set('Content-Type', type).send(body);
+    const res = await request(ctx.app).post('/api/submissions').set('Cookie', sender.cookie).set('Content-Type', type).send(body);
     expect(res.status).toBe(415);
     expect(res.body.error.code).toBe('UNSUPPORTED_MEDIA_TYPE');
   });
 
   it('returns 415 when there is no body and no Content-Type', async () => {
-    const res = await request(ctx.app).post('/api/submissions');
+    const res = await request(ctx.app).post('/api/submissions').set('Cookie', sender.cookie);
     expect(res.status).toBe(415);
   });
 
   it('returns 415 for an unsupported charset', async () => {
     const res = await request(ctx.app)
       .post('/api/submissions')
+      .set('Cookie', sender.cookie)
       .set('Content-Type', 'application/json; charset=latin1')
       .send(JSON.stringify(VALID));
     expect(res.status).toBe(415);
@@ -166,16 +170,24 @@ describe('no leakage in responses or logs', () => {
 
   it('unexpected errors return a generic 500 without stack, URI or password', async () => {
     const boom = new Error(`connect failed postgres://formflow_app:${SECRET}@postgres:5432 at /app/src/x.js:1`);
+    // A fake session lookup that finds an active account, so the request reaches the insert.
+    const at = new Date();
+    const found = {
+      session: { id: 's1', expiresAt: new Date(at.getTime() + 3_600_000), lastSeenAt: at },
+      user: { id: 'u1', email: 'u@example.com', displayName: 'U One', role: 'user', active: true, theme: 'system', timeZone: 'UTC', createdAt: at },
+    };
+    const chain = { from: () => chain, innerJoin: () => chain, where: () => chain, limit: async () => [found] };
     const { app } = buildAppWithFakeDb({
       extra: {
         db: {
+          select: () => chain,
           insert() {
             throw boom;
           },
         },
       },
     });
-    const res = await post(app, VALID);
+    const res = await post(app, VALID, `ff_user_session=${'A'.repeat(43)}`);
     expect(res.status).toBe(500);
     expect(res.body).toEqual({
       error: { code: 'INTERNAL_ERROR', message: 'An unexpected error occurred', requestId: res.headers['x-request-id'] },
@@ -186,12 +198,12 @@ describe('no leakage in responses or logs', () => {
   it('never logs the message body, the email address or the name', async () => {
     logLines.length = 0;
     const unique = { name: 'Zed Loggington', email: 'zed.logs@example.org', message: 'Top secret message body 42' };
-    const res = await post(ctx.app, unique).set('Authorization', 'Bearer abc.def').set('Cookie', 'sid=xyz');
+    const res = await post(ctx.app, unique).set('Authorization', 'Bearer abc.def').set('Cookie', `${sender.cookie}; sid=xyz`);
     expect(res.status).toBe(201);
     await post(ctx.app, { ...unique, email: 'not-valid' });
     const all = logLines.join('\n');
     expect(all).toContain('submission stored');
-    for (const needle of [unique.name, unique.email, unique.message, 'not-valid', 'Bearer abc.def', 'sid=xyz']) {
+    for (const needle of [unique.name, unique.email, unique.message, 'not-valid', 'Bearer abc.def', 'sid=xyz', sender.cookie.split('=')[1]]) {
       expect(all).not.toContain(needle);
     }
   });

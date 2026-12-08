@@ -235,7 +235,7 @@ describe('privacy and outages', () => {
         .set('Cookie', `${ADMIN_COOKIE}=${token}`)
         .send({ ids: [MISSING_ID] });
       expect(opened.status).toBe(503);
-      expect((await request(down.app).post('/api/submissions').send(VALID)).status).toBe(503);
+      expect((await request(down.app).post('/api/submissions').set('Cookie', `${USER_COOKIE}=${token}`).send(VALID)).status).toBe(503);
     } finally {
       await down.db.disconnect();
     }

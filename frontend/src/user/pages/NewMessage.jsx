@@ -28,7 +28,7 @@ export default function NewMessage({ user }) {
         />
       </Card>
       <p className="page-note">
-        Messages sent while you are signed in are linked to your account. <ButtonLink to="/dashboard/submissions" variant="ghost" size="sm">See my messages</ButtonLink>
+        Every message you send is linked to your account. <ButtonLink to="/dashboard/submissions" variant="ghost" size="sm">See my messages</ButtonLink>
       </p>
     </>
   )

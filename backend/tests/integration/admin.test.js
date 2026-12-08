@@ -4,7 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { pgCode } from '../../src/db/errors.js';
 import { createAdminAuthService } from '../../src/services/adminAuthService.js';
 import { createAdminSubmissionService } from '../../src/services/adminSubmissionService.js';
-import { UUID_V7, VALID, buildRealApp, startPostgres } from '../helpers/realApp.js';
+import { UUID_V7, VALID, buildRealApp, signInUser, startPostgres } from '../helpers/realApp.js';
 
 const PASSWORD = 'correct horse battery staple';
 const COOKIE = 'ff_admin_session';
@@ -337,8 +337,9 @@ describe('admin submissions', () => {
     expect(withBody.status).toBe(400);
   });
 
-  it('keeps the public API unchanged: no read tracking fields, no read access', async () => {
-    const res = await request(ctx.app).post('/api/submissions').send(VALID);
+  it('keeps the sending API unchanged: no read tracking fields, no read access', async () => {
+    const { cookie: userCookie } = await signInUser(ctx.app);
+    const res = await request(ctx.app).post('/api/submissions').set('Cookie', userCookie).send(VALID);
     expect(res.status).toBe(201);
     expect(Object.keys(res.body).sort()).toEqual(['createdAt', 'email', 'id', 'message', 'name']);
     expect((await request(ctx.app).get(`/api/submissions/${res.body.id}`)).status).toBe(405);

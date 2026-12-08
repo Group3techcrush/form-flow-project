@@ -1,16 +1,19 @@
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { UUID_V7, VALID, buildRealApp, startPostgres } from '../helpers/realApp.js';
+import { UUID_V7, VALID, buildRealApp, signInUser, startPostgres } from '../helpers/realApp.js';
 
 let pg;
 let ctx;
-const post = (body) => request(ctx.app).post('/api/submissions').set('Content-Type', 'application/json').send(body);
+let sender; // { cookie, id }
+const post = (body) =>
+  request(ctx.app).post('/api/submissions').set('Cookie', sender.cookie).set('Content-Type', 'application/json').send(body);
 const sql = (text, values) => ctx.db.pool.query(text, values);
 const count = async () => (await sql('SELECT count(*)::int AS n FROM submissions')).rows[0].n;
 
 beforeAll(async () => {
   pg = await startPostgres();
   ctx = await buildRealApp({ url: await pg.createDatabase('formflow') });
+  sender = await signInUser(ctx.app);
 });
 afterAll(async () => {
   await ctx?.db.disconnect();
@@ -46,7 +49,7 @@ describe('POST /api/submissions: success', () => {
     expect(stored).toMatchObject({ name: 'John Doe', email: 'john@example.com', message: VALID.message, schema_version: 1 });
     expect(stored.created_at.toISOString()).toBe(res.body.createdAt);
     expect(stored.updated_at).toBeInstanceOf(Date);
-    expect(stored).toMatchObject({ read_at: null, read_by: null, user_id: null });
+    expect(stored).toMatchObject({ read_at: null, read_by: null, user_id: sender.id });
     expect(Object.keys(stored).sort()).toEqual(
       ['created_at', 'email', 'id', 'message', 'name', 'read_at', 'read_by', 'schema_version', 'updated_at', 'user_id'].sort(),
     );
@@ -83,6 +86,7 @@ describe('POST /api/submissions: success', () => {
   it('accepts a charset parameter on the content type', async () => {
     const res = await request(ctx.app)
       .post('/api/submissions')
+      .set('Cookie', sender.cookie)
       .set('Content-Type', 'application/json; charset=utf-8')
       .send(JSON.stringify(VALID));
     expect(res.status).toBe(201);

@@ -1,3 +1,4 @@
+import request from 'supertest';
 import { createApp } from '../../src/app.js';
 import { createDatabase } from '../../src/db/connection.js';
 import { runMigrations } from '../../src/db/migrate.js';
@@ -34,3 +35,17 @@ export const VALID = Object.freeze({
 });
 
 export const UUID_V7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+export const USER_PASSWORD = 'correct horse battery staple';
+
+/**
+ * Register (if needed) and sign in an end user. Returns the session cookie
+ * header and the account id. Sending a message needs this (DECISIONS D-66).
+ */
+export async function signInUser(app, { email = VALID.email, displayName = VALID.name } = {}) {
+  await request(app).post('/api/auth/register').send({ email, displayName, password: USER_PASSWORD });
+  const login = await request(app).post('/api/auth/login').send({ email, password: USER_PASSWORD });
+  if (login.status !== 200) throw new Error(`test sign in failed with ${login.status}`);
+  const cookie = login.headers['set-cookie'].find((c) => c.startsWith('ff_user_session=')).split(';')[0];
+  return { cookie, id: login.body.user.id };
+}

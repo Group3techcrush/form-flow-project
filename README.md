@@ -1,6 +1,6 @@
 # FormFlow
 
-FormFlow is a small SaaS contact form service. Visitors fill in a form with their name, email address and message; the submission is validated, stored in PostgreSQL and confirmed. The system is built as three tiers packaged with Docker and Docker Compose, with release version and commit traceability and a tag based deploy and rollback process.
+FormFlow is a small SaaS contact form service. Registered users sign in and fill in a form with their name, email address and message; the submission is validated, stored in PostgreSQL and confirmed. The system is built as three tiers packaged with Docker and Docker Compose, with release version and commit traceability and a tag based deploy and rollback process.
 
 ## Architecture
 

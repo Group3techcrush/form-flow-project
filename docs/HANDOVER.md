@@ -39,7 +39,7 @@ Combined handover for work package 1 (frontend, Group 1) and work package 2 (bac
 
 ### User accounts and dashboards (added 2026-12-08)
 
-1. Optional accounts: `/register` and `/login`; the public contact form still works without an account and shows a light prompt to sign in.
+1. Accounts: `/register` and `/login`. Only signed in users can send a message (D-66); the public page links to sign in and registration, then to the form at `/dashboard/new`.
 2. Each person's own dashboard at `/dashboard`: overview (messages sent, unread by staff, read, average time until read, a weekly chart, the latest five), "My messages" (search, filters, keyset paging, detail with the time in their own time zone, delivery and read status with time), "New message" (prefilled, confirmation linked to the message) and "Activity".
 3. Account settings at `/account`: display name, theme, time zone, change password, sessions with "sign out this session" and "sign out everywhere", and delete account behind a password confirmation.
 4. Privacy and safety: a person only ever sees their own messages (another account's id answers 404), users never see which staff member read a message, older anonymous messages are never linked by email, and logs carry ids and field names only. Design in [adr/0003-multi-user-accounts.md](adr/0003-multi-user-accounts.md).
@@ -63,7 +63,7 @@ Full contract with examples for every status code: [API.md](API.md). Summary:
 | `GET /api/health` | `200 {"status":"ok","checks":{"database":"up"},"uptime":..,"timestamp":..}` | `503 {"status":"degraded","checks":{"database":"down"},..}` |
 | `GET /api/health/live` | `200 {"status":"ok",..}` | none |
 | `GET /api/version` | `200 {"version","commit","buildTime","environment"}` | none |
-| `POST /api/submissions` | `201` with `Location` and `{"id","name","email","message","createdAt"}` | `400`, `413`, `415`, `429`, `503`, `500` |
+| `POST /api/submissions` (signed in users only) | `201` with `Location` and `{"id","name","email","message","createdAt"}` | `400`, `401`, `403`, `413`, `415`, `429`, `503`, `500` |
 | `/api/admin/...` (signed in staff only) | Sign in and out, stats, list, one message, mark opened, CSV export | `400`, `401`, `403`, `404`, `405`, `429`, `503` |
 
 Field rules: `name` 2 to 100 (whitespace collapsed), `email` valid and at most 254 (lowercased), `message` 10 to 2000; all strings, all required, no other fields.
