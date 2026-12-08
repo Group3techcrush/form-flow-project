@@ -59,6 +59,12 @@ export function listUsers({ q, status, cursor, limit = 25 } = {}, options) {
   return apiRequest(`/api/admin/users?${params}`, options)
 }
 export const getUser = (id, options) => apiRequest(`/api/admin/users/${encodeURIComponent(id)}`, options)
+export const createUser = (body, options) => apiRequest('/api/admin/users', { method: 'POST', body, ...options })
+export const updateUser = (id, body, options) =>
+  apiRequest(`/api/admin/users/${encodeURIComponent(id)}`, { method: 'PATCH', body, ...options })
+export const setUserPassword = (id, password, options) =>
+  apiRequest(`/api/admin/users/${encodeURIComponent(id)}/password`, { method: 'POST', body: { password }, ...options })
+export const deleteUser = (id, options) => apiRequest(`/api/admin/users/${encodeURIComponent(id)}`, { method: 'DELETE', ...options })
 export const setUserActive = (id, active, options) =>
   apiRequest(`/api/admin/users/${encodeURIComponent(id)}/${active ? 'reactivate' : 'deactivate'}`, { method: 'POST', body: {}, ...options })
 
@@ -79,6 +85,8 @@ export function adminErrorMessage(error) {
       return 'Some values are not valid. Please check them and try again.'
     case 'NOT_FOUND':
       return 'This item no longer exists.'
+    case 'CONFLICT':
+      return 'An account with this email already exists.'
     default:
       return 'Something went wrong. Please try again.'
   }

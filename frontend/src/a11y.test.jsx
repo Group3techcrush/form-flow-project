@@ -193,6 +193,22 @@ describe('admin console', () => {
     await scan()
   })
 
+  it.each([
+    ['/admin/users', 'New user'],
+    [`/admin/users/${ACCOUNT_ID}`, 'Edit details'],
+    [`/admin/users/${ACCOUNT_ID}`, 'Set new password'],
+    [`/admin/users/${ACCOUNT_ID}`, 'Delete account'],
+  ])('%s with the "%s" dialog open, after a failed submit', async (path, button) => {
+    const user = userEvent.setup()
+    mockApi(adminRoutes)
+    open(path)
+    await user.click(await screen.findByRole('button', { name: button }, { timeout: 3000 }))
+    const dialog = screen.getByRole('dialog')
+    const submit = within(dialog).getAllByRole('button').at(-1)
+    if (!submit.disabled) await user.click(submit)
+    await scan()
+  })
+
   it('collapsed sidebar with its toggle in the top bar', async () => {
     window.localStorage.setItem('formflow-sidebar-collapsed', 'true')
     mockApi(adminRoutes)

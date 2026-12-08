@@ -1,5 +1,7 @@
 import { and, count, desc, eq, gt, ilike, or, sql } from 'drizzle-orm';
-import { submissions, userSessions, users } from '../db/schema.js';
+import { hashPassword } from '../auth/password.js';
+import { PgCodes, pgCode } from '../db/errors.js';
+import { submissions, userEvents, userSessions, users } from '../db/schema.js';
 import { encodeCursor } from '../utils/cursor.js';
 import { escapeLike } from './adminSubmissionService.js';
 
@@ -16,6 +18,16 @@ export function toAdminUser(row) {
     createdAt: row.createdAt.toISOString(),
   };
 }
+
+/** A taken email address: the unique index on users.email refused the change. */
+export class EmailTakenError extends Error {
+  constructor() {
+    super('Email already in use');
+    this.name = 'EmailTakenError';
+  }
+}
+
+const isEmailTaken = (err) => pgCode(err) === PgCodes.UNIQUE_VIOLATION;
 
 /** End user accounts as seen from the admin console. */
 export function createAdminUserService({ db, now = () => new Date() }) {
@@ -69,6 +81,77 @@ export function createAdminUserService({ db, now = () => new Date() }) {
         return true;
       });
       return changed ? this.get(id) : null;
+    },
+
+    /**
+     * Create an account for someone. Staff choose a first password, which the
+     * person can change under Account. Throws EmailTakenError for a used address
+     * (staff may know that; the public registration never says it).
+     */
+    async create({ email, displayName, password, active = true }) {
+      const passwordHash = await hashPassword(password);
+      const at = now();
+      try {
+        const id = await q().transaction(async (tx) => {
+          const [row] = await tx
+            .insert(users)
+            .values({ email, displayName, passwordHash, active, createdAt: at, updatedAt: at })
+            .returning({ id: users.id });
+          await tx.insert(userEvents).values({ userId: row.id, type: 'account_created', createdAt: at });
+          return row.id;
+        });
+        return this.get(id);
+      } catch (err) {
+        if (isEmailTaken(err)) throw new EmailTakenError();
+        throw err;
+      }
+    },
+
+    /**
+     * Change email, display name or active state. A new email is not verified,
+     * so emailVerifiedAt is cleared. Deactivating ends every session. Returns
+     * null for an unknown id; throws EmailTakenError for a used address.
+     */
+    async update(id, changes) {
+      const at = now();
+      try {
+        const changed = await q().transaction(async (tx) => {
+          const [current] = await tx.select({ email: users.email }).from(users).where(eq(users.id, id)).limit(1).for('update');
+          if (!current) return false;
+          const set = { ...changes, updatedAt: at };
+          if (changes.email !== undefined && changes.email !== current.email) set.emailVerifiedAt = null;
+          await tx.update(users).set(set).where(eq(users.id, id));
+          if (changes.active === false) await tx.delete(userSessions).where(eq(userSessions.userId, id));
+          return true;
+        });
+        return changed ? this.get(id) : null;
+      } catch (err) {
+        if (isEmailTaken(err)) throw new EmailTakenError();
+        throw err;
+      }
+    },
+
+    /** Set a new password (for a person who lost theirs) and end every session. False for an unknown id. */
+    async setPassword(id, password) {
+      const passwordHash = await hashPassword(password);
+      const at = now();
+      return q().transaction(async (tx) => {
+        const updated = await tx.update(users).set({ passwordHash, updatedAt: at }).where(eq(users.id, id)).returning({ id: users.id });
+        if (updated.length === 0) return false;
+        await tx.delete(userSessions).where(eq(userSessions.userId, id));
+        await tx.insert(userEvents).values({ userId: id, type: 'password_changed', createdAt: at });
+        return true;
+      });
+    },
+
+    /**
+     * Delete an account with its sessions and events (ON DELETE CASCADE). Its
+     * messages stay for staff, no longer linked (ON DELETE SET NULL), exactly as
+     * when people delete their own account. False for an unknown id.
+     */
+    async remove(id) {
+      const deleted = await q().delete(users).where(eq(users.id, id)).returning({ id: users.id });
+      return deleted.length > 0;
     },
   };
 }

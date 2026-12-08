@@ -278,7 +278,11 @@ Rules for every admin route:
 | `POST /api/admin/submissions/<id>/read` | Record that the message was opened |
 | `POST /api/admin/submissions/read` | Record several messages as opened at once |
 | `GET /api/admin/users` | List and search end user accounts |
+| `POST /api/admin/users` | Create an account |
 | `GET /api/admin/users/<id>` | One account with its message and session counts |
+| `PATCH /api/admin/users/<id>` | Change display name, email or active state |
+| `POST /api/admin/users/<id>/password` | Set a new password and end all sessions |
+| `DELETE /api/admin/users/<id>` | Delete an account (its messages are kept, unlinked) |
 | `POST /api/admin/users/<id>/deactivate` | Disable an account and end all its sessions |
 | `POST /api/admin/users/<id>/reactivate` | Enable an account again |
 
@@ -572,6 +576,24 @@ Newest accounts first. Password hashes are never returned.
 ### `POST /api/admin/users/<id>/deactivate` and `/reactivate`
 
 Body `{}` (anything else is `400`); the usual cross site and JSON rules of the admin API apply. Deactivating sets `active` to false and ends every session of the account in the same transaction, so the person is signed out at once and cannot sign in. Reactivating allows sign in again. Both answer `200` with the account as in `GET /api/admin/users/<id>`, and repeating them is harmless. Each change is logged with the action, the admin's id and the account's id only.
+
+### `POST /api/admin/users`
+
+Body `{"email","displayName","password","active"?}`. The fields follow the registration rules (email trimmed and lowercased, display name 2 to 100 characters with whitespace collapsed, password policy of `/api/auth/register`); `active` is optional and defaults to `true`. Any other field, such as `role` or `passwordHash`, is `400 VALIDATION_ERROR`. Answers `201` with `Location: /api/admin/users/<id>` and `{"item":{...}}` as in `GET /api/admin/users/<id>`. A taken address gives `409 CONFLICT` with a `details` entry for `email` (staff may know an address exists; the public registration never says so). An `account_created` event goes to the person's activity feed.
+
+### `PATCH /api/admin/users/<id>`
+
+Body with at least one of `email`, `displayName` and `active` (otherwise `400` "Nothing to update"); same rules as above. A changed email clears `emailVerifiedAt`. `active: false` ends every session, like `/deactivate`. Role and password cannot be changed here (`400`). Answers `200` with the account, `404` for an unknown id and `409 CONFLICT` for a taken email. The log line lists the changed field names, never their values.
+
+### `POST /api/admin/users/<id>/password`
+
+Body `{"password"}` following the password policy. Replaces the password, ends every session of the account and adds a `password_changed` event to its activity feed. Answers `204`, or `404` for an unknown id. For people who lost their password while there is no reset by email.
+
+### `DELETE /api/admin/users/<id>`
+
+No body. Deletes the account with its sessions and activity (cascade). Its messages stay for staff with `userId` set to `null`, exactly as when people delete their own account. Answers `204`, then `404` for the same id. The cross site check applies.
+
+All four answer `401` without a staff session (a user session is not one) and `403` for a cross site request, and each change is logged with the action (`user.create`, `user.update`, `user.password_reset`, `user.delete`), the admin's id and the account's id only.
 
 ## Out of scope
 

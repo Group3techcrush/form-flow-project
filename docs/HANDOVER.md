@@ -33,7 +33,7 @@ Combined handover for work package 1 (frontend, Group 1) and work package 2 (bac
 2. For every message: who sent it (name and email, registered user or anonymous visitor), the exact date and time it arrived (in the viewer's time zone, with UTC), delivery status, and whether it has been opened, by whom and when.
 3. Overview (rebuilt 2026-12-08 on the shared design system): new today, unread, total, registered users and average time until read; a 14 day trend; the latest unread messages; quick filters.
 4. Messages: search, status, sender (registered or anonymous), account and date filters kept in the address bar, paging, CSV export (keyset batches, 10,000 row cap), automatic refresh every minute, and bulk "Mark as opened".
-5. Users: list and search end user accounts, open one with its counts and message history, deactivate (signs out everywhere) or reactivate behind a confirmation.
+5. Users: full account management (D-68). List and search accounts, create one, open one with its counts and message history, edit name and email, set a new password, deactivate or reactivate, and delete (typing the email to confirm). Deactivating, a new password and deleting sign the person out everywhere.
 6. Security: scrypt passwords, server side sessions in `HttpOnly`, `SameSite=Strict` cookies (only a hash is stored), rate limited sign in, one answer for every failed sign in, cross site requests refused, no caching or search indexing of admin pages, no update or delete of messages.
 7. Works on phones down to 320 px: tables become cards and the message panel fills the screen. Follows the light or dark theme; the violet accent and "Admin console" badge set it apart from the user dashboard.
 

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { displayNameField, emailField, newPasswordField } from './userAuthSchemas.js';
 import { cursorField, limitField } from '../utils/cursor.js';
 import { ID_PATTERN } from './ids.js';
 import { timeZoneField } from './timeZone.js';
@@ -54,6 +55,24 @@ export const usersListQuerySchema = z.strictObject({
   limit: limitField(100, 25),
   cursor: cursorField.optional(),
 });
+
+const bodyOptions = {
+  error: (issue) => (issue.code === 'invalid_type' ? 'Request body must be a JSON object' : undefined),
+};
+
+/** POST /api/admin/users: staff create an account with a first password the person changes later. */
+export const createUserSchema = z.strictObject(
+  { email: emailField, displayName: displayNameField, password: newPasswordField('Password'), active: z.boolean().default(true) },
+  bodyOptions,
+);
+
+/** PATCH /api/admin/users/:id: change any of these; at least one. Role and password are not here. */
+export const updateUserSchema = z
+  .strictObject({ email: emailField.optional(), displayName: displayNameField.optional(), active: z.boolean().optional() }, bodyOptions)
+  .refine((v) => Object.keys(v).length > 0, { message: 'Nothing to update' });
+
+/** POST /api/admin/users/:id/password: set a new password and end every session. */
+export const setUserPasswordSchema = z.strictObject({ password: newPasswordField('Password') }, bodyOptions);
 
 export const BULK_READ_MAX = 100;
 
