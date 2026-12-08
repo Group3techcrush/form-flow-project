@@ -36,6 +36,10 @@ The main risks of such a change are a user reaching staff data, one user reachin
 
 The owner asked that only registered users can send a message. `POST /api/submissions` now requires a user session and answers `401` without one, and the public page links to sign in and registration in place of the form (D-66). Point 4 above still holds for messages stored before this change: they stay anonymous and are never linked by email.
 
+## Amendment (2026-12-08): full account management for staff
+
+Staff can now also create accounts, edit the display name and email, set a new password and delete accounts (D-68). Point 6 still holds: staff never see passwords or hashes and cannot sign in as a user. Setting a password and deleting both end every session at once.
+
 ## Alternatives considered
 
 1. One `accounts` table with a role column for both staff and users. Rejected: a wrong role check or a data fix could turn a user into staff, and existing staff data would need migrating.

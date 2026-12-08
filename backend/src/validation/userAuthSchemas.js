@@ -11,14 +11,14 @@ const requiredString = (label) =>
 
 const collapseWhitespace = (s) => s.trim().replace(/\s+/g, ' ');
 
-const emailField = requiredString('Email')
+export const emailField = requiredString('Email')
   .trim()
   .toLowerCase()
   .min(1, 'Email is required')
   .max(L.email.max, `Email must be at most ${L.email.max} characters`)
   .pipe(z.email('Must be a valid email address'));
 
-const displayNameField = requiredString('Display name')
+export const displayNameField = requiredString('Display name')
   .transform(collapseWhitespace)
   .pipe(
     z
@@ -28,7 +28,7 @@ const displayNameField = requiredString('Display name')
       .max(L.displayName.max, `Display name must be at most ${L.displayName.max} characters`),
   );
 
-const newPasswordField = (label = 'Password') =>
+export const newPasswordField = (label = 'Password') =>
   requiredString(label).superRefine((val, ctx) => {
     if (val.length === 0) {
       ctx.addIssue({ code: 'custom', message: `${label} is required` });

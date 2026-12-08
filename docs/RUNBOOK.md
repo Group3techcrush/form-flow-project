@@ -284,9 +284,12 @@ Visitors register at `/register`; only signed in users can send a message (D-66)
 1. Open `/admin/users` and search by part of the email or name; filter by Active or Deactivated.
 2. Open an account to see when it joined, its last sign in, how many messages it sent and how many sessions are signed in, and its message history ("Open in messages" shows them with every filter of the messages screen).
 3. "Deactivate account" asks for confirmation, then signs the person out everywhere at once and blocks sign in. Their messages and data are kept. "Reactivate account" allows sign in again with the same password.
-4. The same actions exist in the API for scripts: `GET /api/admin/users?q=...`, `POST /api/admin/users/<id>/deactivate` or `/reactivate` with body `{}`.
-5. A person who forgot their password: there is no reset by email yet (no mail service). Confirm who they are by another channel. Then either they create a new account, or you deactivate the old one.
-6. Staff cannot see passwords, cannot sign in as a user and cannot change a user's email. People delete their own account from `/account` (their messages stay with staff, without the link to the account).
+4. "New user" on the list creates an account with a display name, email and first password ("Generate" makes a strong one). Share the password with the person privately; they can change it under Account.
+5. "Edit details" changes the display name or the email the person signs in with.
+6. A person who forgot their password: there is no reset by email yet (no mail service). Confirm who they are by another channel, then use "Set new password". They are signed out everywhere and sign in with the new password.
+7. "Delete account" (in the Danger zone) asks you to type the account's email, then deletes the account, its sessions and activity for good. Its messages stay in the console without the link. Prefer deactivating when you may need the account again.
+8. The same actions exist in the API for scripts (docs/API.md): `POST /api/admin/users`, `PATCH`, `POST .../password` and `DELETE /api/admin/users/<id>`, and `/deactivate` or `/reactivate` with body `{}`.
+9. Staff never see passwords and cannot sign in as a user. People can still delete their own account from `/account`.
 
 ### Revoking sessions
 

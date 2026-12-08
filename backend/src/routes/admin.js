@@ -14,7 +14,8 @@ const ADMIN_JSON_LIMIT = '4kb';
  * Admin console API, mounted at /api/admin. Every route except sign in and
  * sign out requires a staff session and a capability (src/auth/permissions.js).
  * Read only access to submissions plus "mark as opened", and end user account
- * management. See docs/API.md and DECISIONS D-22 to D-26 and D-45.
+ * management: list, view, create, edit, set a new password, deactivate and
+ * delete. See docs/API.md and DECISIONS D-22 to D-26, D-45 and D-68.
  */
 export function createAdminRouter({ config, db, loginLimiter }) {
   const router = Router();
@@ -50,8 +51,18 @@ export function createAdminRouter({ config, db, loginLimiter }) {
   router.route('/submissions/:id').get(...can(C.ANY_SUBMISSIONS_READ), admin.get).all(readOnly);
   router.route('/submissions/:id/read').post(...json, ...can(C.SUBMISSIONS_MARK_READ), admin.markRead).all(postOnly);
 
-  router.route('/users').get(...can(C.USERS_READ), admin.listUsers).all(readOnly);
-  router.route('/users/:id').get(...can(C.USERS_READ), admin.getUser).all(readOnly);
+  router
+    .route('/users')
+    .get(...can(C.USERS_READ), admin.listUsers)
+    .post(...json, ...can(C.USERS_MANAGE), admin.createUser)
+    .all(methodNotAllowed(['GET', 'HEAD', 'POST']));
+  router
+    .route('/users/:id')
+    .get(...can(C.USERS_READ), admin.getUser)
+    .patch(...json, ...can(C.USERS_MANAGE), admin.updateUser)
+    .delete(rejectCrossSite, ...can(C.USERS_MANAGE), admin.deleteUser)
+    .all(methodNotAllowed(['GET', 'HEAD', 'PATCH', 'DELETE']));
+  router.route('/users/:id/password').post(...json, ...can(C.USERS_MANAGE), admin.setUserPassword).all(postOnly);
   router.route('/users/:id/deactivate').post(...json, ...can(C.USERS_MANAGE), admin.deactivateUser).all(postOnly);
   router.route('/users/:id/reactivate').post(...json, ...can(C.USERS_MANAGE), admin.reactivateUser).all(postOnly);
 

@@ -4,14 +4,18 @@ import { CSV_BOM, csvRow } from '../utils/csv.js';
 import {
   ID_PATTERN,
   bulkReadSchema,
+  createUserSchema,
   emptyBodySchema,
   exportQuerySchema,
   listQuerySchema,
   loginSchema,
+  setUserPasswordSchema,
   statsQuerySchema,
+  updateUserSchema,
   usersListQuerySchema,
 } from '../validation/adminSchemas.js';
 import { zodIssuesToDetails } from '../validation/details.js';
+import { EmailTakenError } from '../services/adminUserService.js';
 
 function parse(schema, value) {
   const parsed = schema.safeParse(value ?? {});
@@ -37,6 +41,16 @@ function userId(req) {
   return id.toLowerCase();
 }
 
+const emailTaken = () =>
+  new AppError(409, ErrorCodes.CONFLICT, 'An account with this email already exists', {
+    details: [{ field: 'email', message: 'An account with this email already exists' }],
+  });
+
+/** Log a change to an account: the action, the fields and the ids only, never names, emails or passwords. */
+function logUserChange(req, action, targetUserId, extra = {}) {
+  req.log?.info({ action, adminId: req.principal.id, targetUserId, ...extra }, 'admin changed a user account');
+}
+
 export function createAdminController({ auth, submissions, users, cookie }) {
   /** Change a user's active flag. Logged with the action and the two ids only, never names or emails. */
   async function setActive(req, res, active) {
@@ -44,10 +58,7 @@ export function createAdminController({ auth, submissions, users, cookie }) {
     parse(emptyBodySchema, req.body);
     const item = await users.setActive(id, active);
     if (!item) throw new AppError(404, ErrorCodes.NOT_FOUND, 'User not found');
-    req.log?.info(
-      { action: active ? 'user.reactivate' : 'user.deactivate', adminId: req.principal.id, targetUserId: id },
-      'admin changed a user account',
-    );
+    logUserChange(req, active ? 'user.reactivate' : 'user.deactivate', id);
     res.json({ item });
   }
 
@@ -114,6 +125,49 @@ export function createAdminController({ auth, submissions, users, cookie }) {
       const item = await users.get(userId(req));
       if (!item) throw new AppError(404, ErrorCodes.NOT_FOUND, 'User not found');
       res.json({ item });
+    },
+
+    async createUser(req, res) {
+      const input = parse(createUserSchema, req.body);
+      let item;
+      try {
+        item = await users.create(input);
+      } catch (err) {
+        if (err instanceof EmailTakenError) throw emailTaken();
+        throw err;
+      }
+      logUserChange(req, 'user.create', item.id);
+      res.status(201).location(`/api/admin/users/${item.id}`).json({ item });
+    },
+
+    async updateUser(req, res) {
+      const id = userId(req);
+      const changes = parse(updateUserSchema, req.body);
+      let item;
+      try {
+        item = await users.update(id, changes);
+      } catch (err) {
+        if (err instanceof EmailTakenError) throw emailTaken();
+        throw err;
+      }
+      if (!item) throw new AppError(404, ErrorCodes.NOT_FOUND, 'User not found');
+      logUserChange(req, 'user.update', id, { fields: Object.keys(changes).sort() });
+      res.json({ item });
+    },
+
+    async setUserPassword(req, res) {
+      const id = userId(req);
+      const { password } = parse(setUserPasswordSchema, req.body);
+      if (!(await users.setPassword(id, password))) throw new AppError(404, ErrorCodes.NOT_FOUND, 'User not found');
+      logUserChange(req, 'user.password_reset', id);
+      res.status(204).end();
+    },
+
+    async deleteUser(req, res) {
+      const id = userId(req);
+      if (!(await users.remove(id))) throw new AppError(404, ErrorCodes.NOT_FOUND, 'User not found');
+      logUserChange(req, 'user.delete', id);
+      res.status(204).end();
     },
 
     deactivateUser: (req, res) => setActive(req, res, false),

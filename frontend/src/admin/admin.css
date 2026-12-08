@@ -120,3 +120,50 @@
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
   gap: var(--space-4);
 }
+
+/* User management (D-68). A password input with Show and Generate on the label row. */
+.password-input {
+  position: relative;
+}
+.password-input__tools {
+  position: absolute;
+  top: calc(var(--space-2) * -1);
+  right: 0;
+  display: flex;
+  gap: var(--space-1);
+}
+
+/* Danger zone: irreversible or disruptive account actions, apart from everyday ones. */
+.danger-zone {
+  border-color: var(--danger);
+}
+.danger-zone .card-ui__title {
+  color: var(--danger);
+}
+.danger-zone__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding-block: var(--space-4);
+}
+.danger-zone__row + .danger-zone__row {
+  border-top: 1px solid var(--border);
+}
+.danger-zone__row:last-child {
+  padding-bottom: 0;
+}
+.danger-zone__row > div {
+  flex: 1 1 18rem;
+  min-width: 0;
+}
+.danger-zone__title {
+  font-size: var(--text-base);
+  font-weight: var(--weight-bold);
+}
+.danger-zone__text {
+  margin-top: var(--space-1);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}

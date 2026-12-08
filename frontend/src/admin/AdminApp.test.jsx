@@ -467,3 +467,159 @@ describe('admin user detail', () => {
     expect(await screen.findByRole('heading', { name: 'This account does not exist' })).toBeInTheDocument()
   })
 })
+
+describe('admin user management (create, edit, password, delete)', () => {
+  const NEW_PASSWORD = 'a fresh password 2026'
+  const noHistory = { 'GET /api/admin/submissions': () => jsonResponse(200, page([])) }
+
+  it('creates a user from the list, checking the fields first, then opens the new account', async () => {
+    const user = userEvent.setup()
+    const created = { ...ACCOUNT, id: '019af1c2-7b3e-7d41-9a6c-3f2e8b7c1d99', email: 'nadia@example.com', displayName: 'Nadia Ali', submissionCount: 0 }
+    const fetchFn = mockApi(
+      signedIn({
+        ...noHistory,
+        'POST /api/admin/users': () => jsonResponse(201, { item: created }),
+        [`GET /api/admin/users/${created.id}`]: () => jsonResponse(200, { item: created }),
+      }),
+    )
+    open('/admin/users')
+    await user.click(await screen.findByRole('button', { name: 'New user' }, { timeout: 3000 }))
+    const dialog = screen.getByRole('dialog', { name: 'Create a user' })
+
+    await user.click(within(dialog).getByRole('button', { name: 'Create user' }))
+    expect(within(dialog).getByRole('heading', { name: 'There is a problem' })).toBeInTheDocument()
+    expect(callsTo(fetchFn, 'POST /api/admin/users')).toHaveLength(0)
+
+    await user.type(within(dialog).getByLabelText(/^Display name/), '  Nadia   Ali ')
+    await user.type(within(dialog).getByLabelText(/^Email/), ' Nadia@Example.com')
+    await user.click(within(dialog).getByRole('button', { name: 'Generate' }))
+    const password = within(dialog).getByLabelText(/^Password/)
+    expect(password).toHaveAttribute('type', 'text') // shown, so it can be copied
+    expect(password.value).toMatch(/^[A-Za-z2-9]{20}$/)
+    await user.click(within(dialog).getByRole('button', { name: 'Create user' }))
+
+    expect(await screen.findByText('Account created for Nadia Ali')).toBeInTheDocument()
+    expect(callsTo(fetchFn, 'POST /api/admin/users')[0].body).toEqual({ displayName: 'Nadia Ali', email: 'nadia@example.com', password: password.value })
+    await waitFor(() => expect(window.location.pathname).toBe(`/admin/users/${created.id}`))
+  })
+
+  it('shows a taken email next to the field', async () => {
+    const user = userEvent.setup()
+    mockApi(
+      signedIn({
+        'POST /api/admin/users': () =>
+          jsonResponse(409, {
+            error: { code: 'CONFLICT', message: 'x', details: [{ field: 'email', message: 'An account with this email already exists' }] },
+          }),
+      }),
+    )
+    open('/admin/users')
+    await user.click(await screen.findByRole('button', { name: 'New user' }, { timeout: 3000 }))
+    const dialog = screen.getByRole('dialog')
+    await user.type(within(dialog).getByLabelText(/^Display name/), 'Amina Bello')
+    await user.type(within(dialog).getByLabelText(/^Email/), 'amina@example.com')
+    await user.type(within(dialog).getByLabelText(/^Password/), NEW_PASSWORD)
+    await user.click(within(dialog).getByRole('button', { name: 'Create user' }))
+    expect(await within(dialog).findByLabelText(/^Email/)).toHaveAccessibleDescription('An account with this email already exists')
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+  })
+
+  it('edits the details, sending only what changed', async () => {
+    const user = userEvent.setup()
+    const fetchFn = mockApi(
+      signedIn({ ...noHistory, [`PATCH /api/admin/users/${ACCOUNT_ID}`]: () => jsonResponse(200, { item: { ...ACCOUNT, displayName: 'Amina B. Musa' } }) }),
+    )
+    open(`/admin/users/${ACCOUNT_ID}`)
+    await user.click(await screen.findByRole('button', { name: 'Edit details' }, { timeout: 3000 }))
+    const dialog = screen.getByRole('dialog', { name: 'Edit Amina Bello' })
+    expect(within(dialog).getByLabelText(/^Email/)).toHaveValue('amina@example.com')
+    expect(within(dialog).queryByLabelText(/^Password/)).not.toBeInTheDocument()
+    const name = within(dialog).getByLabelText(/^Display name/)
+    await user.clear(name)
+    await user.type(name, 'Amina B. Musa')
+    await user.click(within(dialog).getByRole('button', { name: 'Save changes' }))
+
+    expect(await screen.findByText('Account details saved')).toBeInTheDocument()
+    expect(callsTo(fetchFn, `PATCH /api/admin/users/${ACCOUNT_ID}`)[0].body).toEqual({ displayName: 'Amina B. Musa' })
+    expect(screen.getByRole('heading', { name: 'Amina B. Musa' })).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('closes without a request when nothing changed', async () => {
+    const user = userEvent.setup()
+    const fetchFn = mockApi(signedIn(noHistory))
+    open(`/admin/users/${ACCOUNT_ID}`)
+    await user.click(await screen.findByRole('button', { name: 'Edit details' }, { timeout: 3000 }))
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Save changes' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(callsTo(fetchFn, `PATCH /api/admin/users/${ACCOUNT_ID}`)).toHaveLength(0)
+  })
+
+  it('sets a new password after checking both fields match', async () => {
+    const user = userEvent.setup()
+    const fetchFn = mockApi(signedIn({ ...noHistory, [`POST /api/admin/users/${ACCOUNT_ID}/password`]: noContent }))
+    open(`/admin/users/${ACCOUNT_ID}`)
+    await user.click(await screen.findByRole('button', { name: 'Set new password' }, { timeout: 3000 }))
+    const dialog = screen.getByRole('dialog', { name: 'Set a new password for Amina Bello' })
+    expect(dialog).toHaveTextContent('signed out on every device')
+    await user.type(within(dialog).getByLabelText(/^New password/), NEW_PASSWORD)
+    await user.type(within(dialog).getByLabelText(/^Confirm new password/), 'something else entirely')
+    await user.click(within(dialog).getByRole('button', { name: 'Set password' }))
+    expect(within(dialog).getByLabelText(/^Confirm new password/)).toHaveAccessibleDescription('The two passwords do not match')
+    expect(callsTo(fetchFn, `POST /api/admin/users/${ACCOUNT_ID}/password`)).toHaveLength(0)
+
+    const confirm = within(dialog).getByLabelText(/^Confirm new password/)
+    await user.clear(confirm)
+    await user.type(confirm, NEW_PASSWORD)
+    await user.click(within(dialog).getByRole('button', { name: 'Set password' }))
+    expect(await screen.findByText('New password set. Amina Bello was signed out everywhere.')).toBeInTheDocument()
+    expect(callsTo(fetchFn, `POST /api/admin/users/${ACCOUNT_ID}/password`)[0].body).toEqual({ password: NEW_PASSWORD })
+  })
+
+  it('deletes only after the email is typed, then returns to the list', async () => {
+    const user = userEvent.setup()
+    const fetchFn = mockApi(signedIn({ ...noHistory, [`DELETE /api/admin/users/${ACCOUNT_ID}`]: noContent }))
+    open(`/admin/users/${ACCOUNT_ID}`)
+    expect(await screen.findByRole('heading', { name: 'Danger zone' }, { timeout: 3000 })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Delete account' }))
+    const dialog = screen.getByRole('dialog', { name: 'Delete Amina Bello?' })
+    expect(dialog).toHaveTextContent('cannot be restored')
+    const confirmButton = within(dialog).getByRole('button', { name: 'Delete account' })
+    expect(confirmButton).toBeDisabled()
+    await user.type(within(dialog).getByLabelText(/Type amina@example.com to confirm/), 'amina@example')
+    expect(confirmButton).toBeDisabled()
+    await user.type(within(dialog).getByLabelText(/Type amina@example.com to confirm/), '.com')
+    await user.click(confirmButton)
+
+    expect(await screen.findByText('Amina Bello was deleted')).toBeInTheDocument()
+    expect(callsTo(fetchFn, `DELETE /api/admin/users/${ACCOUNT_ID}`)).toHaveLength(1)
+    await waitFor(() => expect(window.location.pathname).toBe('/admin/users'))
+  })
+
+  it('keeps the delete dialog open with the reason when it fails', async () => {
+    const user = userEvent.setup()
+    mockApi(signedIn({ ...noHistory, [`DELETE /api/admin/users/${ACCOUNT_ID}`]: () => apiError(503, 'SERVICE_UNAVAILABLE') }))
+    open(`/admin/users/${ACCOUNT_ID}`)
+    await user.click(await screen.findByRole('button', { name: 'Delete account' }, { timeout: 3000 }))
+    const dialog = screen.getByRole('dialog')
+    await user.type(within(dialog).getByLabelText(/to confirm/), 'amina@example.com')
+    await user.click(within(dialog).getByRole('button', { name: 'Delete account' }))
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('The service is temporarily unavailable')
+    expect(window.location.pathname).toBe(`/admin/users/${ACCOUNT_ID}`)
+  })
+})
+
+describe('admin user dialogs focus', () => {
+  it.each([
+    ['/admin/users', 'New user', /^Display name/],
+    [`/admin/users/${ACCOUNT_ID}`, 'Edit details', /^Display name/],
+    [`/admin/users/${ACCOUNT_ID}`, 'Set new password', /^New password/],
+    [`/admin/users/${ACCOUNT_ID}`, 'Delete account', /to confirm/],
+  ])('%s: "%s" puts focus in its first field', async (path, button, field) => {
+    const user = userEvent.setup()
+    mockApi(signedIn({ 'GET /api/admin/submissions': () => jsonResponse(200, page([])) }))
+    open(path)
+    await user.click(await screen.findByRole('button', { name: button }, { timeout: 3000 }))
+    expect(within(screen.getByRole('dialog')).getByLabelText(field)).toHaveFocus()
+  })
+})

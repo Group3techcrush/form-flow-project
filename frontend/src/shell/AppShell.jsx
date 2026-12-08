@@ -17,7 +17,8 @@ function readCollapsed() {
   }
 }
 
-function NavList({ items, collapsed, onNavigate }) {
+/** Sidebar links. When the sidebar is collapsed the label becomes a tooltip on hover and focus, and stays the link's name. */
+function NavList({ items, onNavigate }) {
   return (
     <ul className="shell-nav__list">
       {items.map((item) => (
@@ -26,11 +27,10 @@ function NavList({ items, collapsed, onNavigate }) {
             to={item.to}
             current={item.exact ? 'exact' : 'section'}
             className="shell-nav__link"
-            title={collapsed ? item.label : undefined}
             onClick={onNavigate}
           >
             <Icon name={item.icon} />
-            <span className={collapsed ? 'visually-hidden' : undefined}>{item.label}</span>
+            <span className="shell-nav__label">{item.label}</span>
           </Link>
         </li>
       ))}
@@ -57,8 +57,8 @@ export function Breadcrumbs({ items }) {
 /**
  * The frame of both dashboards. realm: 'user' | 'admin' sets the accent colour
  * and the badge, so the two can never be confused. On wide screens the
- * sidebar can be collapsed to icons (remembered); on narrow screens it is a
- * drawer opened from the top bar. After each page change focus moves to the
+ * sidebar can be collapsed to icons with the panel button at the start of the
+ * top bar (remembered); on narrow screens it is a drawer opened from the same place. After each page change focus moves to the
  * page heading, so screen readers announce the new page.
  *
  * nav: [{ to, label, icon, exact? }], actions: extra top bar content (account menu),
@@ -108,6 +108,17 @@ export function AppShell({ realm = 'user', area, nav, breadcrumbs, title, action
         >
           <Icon name="menu" />
         </button>
+        <button
+          type="button"
+          className="btn btn--ghost btn--icon shell-topbar__sidebar"
+          aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          aria-expanded={!collapsed}
+          aria-controls="shell-sidebar"
+          data-tooltip={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          onClick={toggleCollapsed}
+        >
+          <Icon name={collapsed ? 'sidebar' : 'sidebarClose'} />
+        </button>
         <Link to={nav[0]?.to ?? '/'} className="shell-brand">
           <img src="/form.png" alt="" width="28" height="28" />
           <span className="shell-brand__name">FormFlow</span>
@@ -120,18 +131,8 @@ export function AppShell({ realm = 'user', area, nav, breadcrumbs, title, action
       </header>
 
       <div className="shell-body">
-        <nav className="shell-nav shell-nav--sidebar" aria-label={`${area} navigation`}>
-          <NavList items={nav} collapsed={collapsed} />
-          <button
-            type="button"
-            className="btn btn--ghost shell-nav__collapse"
-            aria-expanded={!collapsed}
-            onClick={toggleCollapsed}
-            title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-          >
-            <Icon name={collapsed ? 'chevronRight' : 'chevronLeft'} />
-            <span className={collapsed ? 'visually-hidden' : undefined}>{collapsed ? 'Expand sidebar' : 'Collapse sidebar'}</span>
-          </button>
+        <nav id="shell-sidebar" className="shell-nav shell-nav--sidebar" aria-label={`${area} navigation`}>
+          <NavList items={nav} />
         </nav>
 
         <main id="main-content" className="shell-main" tabIndex={-1}>
