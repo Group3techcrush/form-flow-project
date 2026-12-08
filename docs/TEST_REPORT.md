@@ -1,16 +1,18 @@
 # FormFlow Test Report
 
-Date: 2026-12-04, updated 2026-12-07 for the admin console (section 9) and for the move to PostgreSQL (section 10). Sections 1 to 4 show the current PostgreSQL results. Sections 5 to 9 were run while FormFlow used MongoDB; section 10 repeats the checks that depend on the database against PostgreSQL. Code under test: branch `main`, commits `40315c7` through `c47f926` plus the documentation commit that adds this file. The `/api/version` result in row 3 and the footer in section 6 were captured from images rebuilt at `f842d14` (same application code as the phase 6 build); the commit shown is the `GIT_SHA` build argument.
+Date: 2026-12-04, updated 2026-12-07 for the admin console (section 9) and for the move to PostgreSQL (section 10), and 2026-12-08 for user accounts, the user dashboard and the rebuilt admin console (section 11). Sections 1 to 4 show the current results. Sections 5 to 9 were run while FormFlow used MongoDB; section 10 repeats the checks that depend on the database against PostgreSQL. Code under test: branch `main`, commits `40315c7` through `c47f926` plus the documentation commit that adds this file. The `/api/version` result in row 3 and the footer in section 6 were captured from images rebuilt at `f842d14` (same application code as the phase 6 build); the commit shown is the `GIT_SHA` build argument.
 
 ## 1. Summary
 
 | Area | Result |
 |---|---|
 | Backend lint (`npm run lint`) | Pass |
-| Backend tests (`npm test`) | 194 of 194 pass, 14 files, against a real PostgreSQL 18.7 (167 on MongoDB before the move) |
-| Backend coverage (`npm run test:coverage`) | Lines 97.89%, statements 95.77%, branches 90.69%, functions 95.83% |
+| Backend tests (`npm test`) | 262 of 262 pass, 19 files, against a real PostgreSQL 18.7 (194 before user accounts, 167 on MongoDB) |
+| Backend coverage (`npm run test:coverage`) | Lines 98.05%, statements 96.65%, branches 91.02%, functions 97% |
+| `npx drizzle-kit check` | "Everything's fine" (migrations 0000 to 0003) |
 | Backend `npm audit --omit=dev` | 0 vulnerabilities |
-| Frontend lint, tests, build | Pass; 64 of 64 tests, 5 files (46 before the admin console) |
+| Frontend lint, tests, build | Pass; 286 of 286 tests, 12 files (64 before user accounts), including axe checks of every screen |
+| Frontend coverage (`npm run test:coverage`) | Lines 91.59%, statements 90.54%, branches 88.64%, functions 91.68% |
 | Frontend `npm audit --omit=dev` | 0 vulnerabilities |
 | Same commands in the CI image (`node:26`, Node 26.14.0, npm 11.21.3, Debian 13) | All pass, identical counts |
 | Docker Compose end to end (section 5) | All checks pass |
@@ -50,11 +52,16 @@ Integration tests run against a real PostgreSQL 18.7, one server per test file, 
 | `tests/integration/submissions.test.js` | 42 | Health with a real database; 201 with UUID version 7 ids; normalisation; every validation rule, including Unicode counting; every CHECK constraint refuses bad rows written directly; index scans in both list orders (EXPLAIN) |
 | `tests/integration/hardening.test.js` | 24 | Operator injection attempts (`$gt`, `$ne` and similar) refused, query strings treated as text; body limits; a real duplicate key error leaks no row data to the response or log |
 | `tests/integration/dbDown.test.js` | 3 | Database never reachable: health 503, live 200, fast 503 that leaks nothing; connects once PostgreSQL appears; outage during operation answered within 3 s, then recovery |
-| `tests/integration/migrations.test.js` | 6 | First run applies all files, second run applies none; two runners at once (advisory lock); edited applied file refused; unknown newer migration tolerated; admin table constraints refuse bad rows. (The app role's missing schema rights are checked on the Compose stack, section 10, and in CI.) |
+| `tests/integration/migrations.test.js` | 7 | First run applies all files, second run applies none; two runners at once (advisory lock); edited applied file refused; unknown newer migration tolerated; admin table constraints refuse bad rows. (The app role's missing schema rights are checked on the Compose stack, section 10, and in CI.) |
 | `tests/integration/migrateCli.test.js` | 2 | `src/migrate.js` as a process: exit 0 twice, exit 1 without leaking the URL when the database is unreachable |
 | `tests/integration/server.test.js` | 3 | `src/server.js` as a process: invalid config exits 1, graceful shutdown with exit 0 on `SIGTERM` and `SIGINT` |
 | `tests/integration/admin.test.js` | 29 | Sign in, sessions, expired session cleanup, list, filters, LIKE wildcards matched literally, mark as read once, stats bucketed by IANA time zone on a fixed clock, CSV export of 10,050 rows in batches |
 | `tests/integration/adminCli.test.js` | 4 | `src/admin.js` as a process: create, list, disable, enable and reset; weak passwords and bad usernames refused; password never printed; clear message when the migrations have not run |
+| `tests/unit/permissions.test.js` | 9 | Every role maps to the right capabilities per realm, unknown roles get none; strict schemas for profile changes (`PATCH /api/auth/me`) and bulk read ids |
+| `tests/unit/userAuth.test.js` | 7 | Password rules (length counted in Unicode characters, common password list), browser label from the User-Agent, cursor encoding |
+| `tests/integration/userAuth.test.js` | 16 | Register (same answer for new and existing addresses), sign in, session rotation, password change ends other sessions, sessions list and revoke, delete account keeps messages unlinked, cross site and JSON rules, realm isolation both ways, rate limits, log privacy |
+| `tests/integration/me.test.js` | 22 | Own messages only, `404` for another account's id, keyset paging, search and filters, stats by time zone, activity feed, reading never sets `read_at`, no `read_by` exposed, admin user list, detail, deactivate and reactivate |
+| `tests/integration/dashboards.test.js` | 13 | Profile and preference changes (defaults, emoji names, unknown fields refused, CHECK constraints), bulk mark as opened (first reader kept, limits, staff only), new stats fields, log privacy, `503` when the database is down |
 | `tests/integration/importMongo.test.js` | 7 | MongoDB export decoding, deterministic UUIDs, dry run writes nothing, copy with times, read tracking and working passwords, rerun adds nothing, one bad row rolls back everything without printing its content |
 
 Coverage by file (lines, branches):
@@ -71,15 +78,20 @@ Coverage by file (lines, branches):
 
 ## 4. Frontend tests
 
-Commands: `cd frontend && npm ci && npm run lint && npm test && npm run build`.
+Commands: `cd frontend && npm ci && npm run lint && npm run test:coverage && npm run build`.
 
 | File | Tests | What it covers |
 |---|---|---|
-| `src/validation/validate.test.js` | 18 | Every client rule matches the backend messages and limits; normalisation |
-| `src/api/client.test.js` | 13 | Relative URLs only; envelope mapped to field errors; non JSON 502, 503, 504, 500 and 429 pages tolerated; invalid JSON tolerated; network error; 10 second timeout; caller abort; 2xx without JSON |
-| `src/App.test.jsx` | 15 | Branding, heading, release version in the footer (hidden when the API is unreachable); field named `message`; empty submit blocked with errors, `aria-invalid`, `aria-describedby` and focus on the first invalid field; whitespace and bad email blocked; errors clear as fields become valid; `maxLength` limits; busy state (`aria-busy`, disabled button, read only fields, "Sending..."); no duplicate submit by second click or Enter; normalised JSON sent once; success clears the form and announces through `aria-live`; server field errors shown next to fields with input kept; friendly messages for 503, Nginx 502 HTML, 429, 500 and an unreachable backend |
-| `src/admin/AdminApp.test.jsx` | 14 | Sign in form and focus; successful sign in sends JSON with same origin credentials; wrong password message, password cleared, username kept; empty fields blocked; show password; rate limit message; dashboard tiles, chart summary, rows with sender, time, Delivered and New or Opened; opening a message records it once, updates the row and the New count, encodes the reply link, closes on Escape and returns focus; search after a pause, status filter, export link and clear filters; filters restored from the address bar; empty state; paging; error with retry; expired session returns to sign in; sign out |
-| `src/admin/format.test.js` | 4 | Relative times, calendar day labels, filter query building with local day boundaries, `/admin` path matching |
+| `src/validation/validate.test.js` | 23 | Every client rule matches the backend messages and limits; normalisation |
+| `src/api/client.test.js` | 14 | Relative URLs only; envelope mapped to field errors; non JSON 502, 503, 504, 500 and 429 pages tolerated; invalid JSON tolerated; network error; 10 second timeout; caller abort; 2xx without JSON |
+| `src/App.test.jsx` | 16 | Branding, heading, release version in the footer (hidden when the API is unreachable); field named `message`; empty submit blocked with errors, `aria-invalid`, `aria-describedby` and focus on the first invalid field; whitespace and bad email blocked; errors clear as fields become valid; `maxLength` limits; busy state (`aria-busy`, disabled button, read only fields, "Sending..."); no duplicate submit by second click or Enter; normalised JSON sent once; success clears the form and announces through `aria-live`; server field errors shown next to fields with input kept; friendly messages for 503, Nginx 502 HTML, 429, 500 and an unreachable backend |
+| `src/admin/AdminApp.test.jsx` | 27 | Staff sign in (focus, validation, show password, wrong password and rate limit messages, a user session does not open the console, sign out); overview (five key numbers, trend, latest unread, quick filters, opening a message in place); messages (sender type, delivery and status, opening records once and returns focus, reply link encoded, search, status and sender filters, account filter from the address bar, unknown values ignored, CSV link, bulk mark as opened, paging and page size, empty states, error with retry, expired session); users (list, search, status filter, keyset paging, empty); user detail (counts, history, deactivate only after confirmation, cancel returns focus, reactivate, failure kept in the dialog, unknown account) |
+| `src/user/UserApp.test.jsx` | 24 | Route guards (redirect to sign in and back, no open redirect, expired session notice, retry when the server is down); overview; the four view states of "My messages"; keyset paging; detail in the user's time zone with read time but never the staff name; 404 state; new message prefilled with a linked confirmation; activity; registration (all fields checked, emoji counted as one, error summary focused, server field error mapped, auto sign in, neutral notice for an existing address); sign in errors; sessions (this device, sign out one, sign out everywhere behind a dialog that returns focus); preferences saved and applied; wrong current password mapped to its field; delete account behind a password dialog |
+| `src/utils/format.test.js` | 27 | Relative times, time zones, durations, previews that never split an emoji, filter query building, realm routing, safe return paths after sign in |
+| `src/components/ui/ui.test.jsx` | 23 | Shared components: buttons, fields and counters, error summary, dialog focus trap and focus return, toasts, tables as stacked cards, charts with text summaries and table view, view states |
+| `src/router/router.test.jsx`, `src/shell/AppShell.test.jsx`, `src/theme/theme.test.jsx` | 12, 7, 4 | Router and links, shell navigation and focus on page change, theme choice and storage |
+| `src/a11y.test.jsx` | 18 | axe (WCAG rules, colour contrast excluded because jsdom has no layout) on every public, user and admin screen, including forms with errors, open dialogs, the message panel and the selection bar; one test proves the helper reports real problems |
+| `src/styles/tokens.test.js` | 91 | Every drawn colour pair of both themes and both realms meets WCAG 2.2 AA |
 
 ## 5. End to end checks (Docker Compose)
 
@@ -202,3 +214,22 @@ Run on the development machine after the move from MongoDB, with the full Compos
 | `npx drizzle-kit check` | "Everything's fine" |
 | `npm audit --omit=dev`, both tiers | 0 vulnerabilities |
 
+## 11. User accounts and dashboards (2026-12-08)
+
+Run on the development machine against a throwaway stack: the API on embedded PostgreSQL 18.7 with migrations 0000 to 0003 applied, and the Vite development server. Test data only (one staff account, one test user, three anonymous messages); the live Compose stack and its volume were not touched.
+
+| Check | Result |
+|---|---|
+| Signed out visit to `/dashboard/submissions` | Redirected to `/login?next=...`; after sign in, back on the requested page |
+| Registration with an emoji in the display name | Counted as one character; signed in automatically; dashboard shown |
+| New message from the dashboard | Name and email prefilled; confirmation links to the stored message; message linked to the account |
+| Preferences (dark theme, Africa/Lagos) | Saved to the account, applied at once, kept after reload |
+| Admin overview | Five key numbers, 14 day trend, latest unread with "Open" in place |
+| Admin messages: select all new, bulk bar; open the registered user's message | Bulk bar counts correctly; opening records "First opened by staff", Escape closes, focus returns to the sender |
+| User side after staff opened the message | Status "read" with the time; no staff name in the response; activity shows "message read" |
+| Admin users: list, detail, deactivate with confirmation | Confirmation dialog; account deactivated, the user's session answers `401` at once; reactivated afterwards |
+| Every admin and user page at 320 px wide | No horizontal scrolling (the select all box stays visible in the card layout; the theme toggle moves into the menu) |
+| Nginx configuration in a throwaway container with the production build | `/dashboard`, `/dashboard/...`, `/account`, `/login`, `/register`, `/admin`, `/admin/users` serve the app with `no-store` (and `noindex` except sign in pages); `/api/...` still proxied |
+| CSP | `script-src 'self'`, `style-src 'self'`, no `unsafe-inline`; the build has no inline script or style, and no component uses inline styles |
+
+Added after the owner's approval: frontend coverage (`@vitest/coverage-v8`) and axe checks (`axe-core`), both development only and run in CI. Not done, and listed as open: a screen reader session, Safari and Firefox, and a real phone. The Compose smoke test in CI now covers registration, sign in, the user dashboard API, preferences and the new routes, but has not yet run on GitHub.

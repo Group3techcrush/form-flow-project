@@ -17,3 +17,19 @@ export function errorMessageFor(error) {
       return 'Something went wrong and your message was not sent. Please try again.'
   }
 }
+
+/** Text for a dashboard view that failed to load (nothing was being sent, so no "your message" wording). */
+export function viewErrorMessage(error) {
+  switch (error?.code) {
+    case 'SERVICE_UNAVAILABLE':
+      return 'The service is down for a moment. Nothing is lost; please try again shortly.'
+    case 'NETWORK_ERROR':
+      return 'We could not reach FormFlow. Check your internet connection and try again.'
+    case 'TIMEOUT':
+      return 'This took too long to load. Please try again.'
+    case 'RATE_LIMITED':
+      return 'Too many requests in a short time. Please wait a minute and try again.'
+    default:
+      return 'Something went wrong while loading this. Please try again.'
+  }
+}

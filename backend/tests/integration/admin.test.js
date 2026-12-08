@@ -237,6 +237,7 @@ describe('admin submissions', () => {
       createdAt: expect.any(String),
       readAt: null,
       readBy: null,
+      userId: null,
     });
     expect(res.body.items[3]).toMatchObject({ readBy: 'second' });
 

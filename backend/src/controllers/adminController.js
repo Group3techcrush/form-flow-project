@@ -3,11 +3,13 @@ import { AppError, ErrorCodes } from '../utils/errors.js';
 import { CSV_BOM, csvRow } from '../utils/csv.js';
 import {
   ID_PATTERN,
+  bulkReadSchema,
   emptyBodySchema,
   exportQuerySchema,
   listQuerySchema,
   loginSchema,
   statsQuerySchema,
+  usersListQuerySchema,
 } from '../validation/adminSchemas.js';
 import { zodIssuesToDetails } from '../validation/details.js';
 
@@ -29,7 +31,26 @@ function submissionId(req) {
 
 const EXPORT_COLUMNS = ['Reference', 'Received (UTC)', 'Name', 'Email', 'Message', 'Delivery', 'Opened (UTC)', 'Opened by'];
 
-export function createAdminController({ auth, submissions, cookie }) {
+function userId(req) {
+  const { id } = req.params;
+  if (!ID_PATTERN.test(id)) throw new AppError(404, ErrorCodes.NOT_FOUND, 'User not found');
+  return id.toLowerCase();
+}
+
+export function createAdminController({ auth, submissions, users, cookie }) {
+  /** Change a user's active flag. Logged with the action and the two ids only, never names or emails. */
+  async function setActive(req, res, active) {
+    const id = userId(req);
+    parse(emptyBodySchema, req.body);
+    const item = await users.setActive(id, active);
+    if (!item) throw new AppError(404, ErrorCodes.NOT_FOUND, 'User not found');
+    req.log?.info(
+      { action: active ? 'user.reactivate' : 'user.deactivate', adminId: req.principal.id, targetUserId: id },
+      'admin changed a user account',
+    );
+    res.json({ item });
+  }
+
   return {
     async login(req, res) {
       const { username, password } = parse(loginSchema, req.body);
@@ -77,6 +98,26 @@ export function createAdminController({ auth, submissions, cookie }) {
       if (!item) throw new AppError(404, ErrorCodes.NOT_FOUND, 'Message not found');
       res.json({ item });
     },
+
+    async markManyRead(req, res) {
+      const { ids } = parse(bulkReadSchema, req.body);
+      const result = await submissions.markManyRead(ids, req.admin.user.username);
+      req.log?.info({ adminUser: req.admin.user.username, requested: ids.length, updated: result.updated }, 'admin marked messages as opened');
+      res.json(result);
+    },
+
+    async listUsers(req, res) {
+      res.json(await users.list(parse(usersListQuerySchema, req.query)));
+    },
+
+    async getUser(req, res) {
+      const item = await users.get(userId(req));
+      if (!item) throw new AppError(404, ErrorCodes.NOT_FOUND, 'User not found');
+      res.json({ item });
+    },
+
+    deactivateUser: (req, res) => setActive(req, res, false),
+    reactivateUser: (req, res) => setActive(req, res, true),
 
     async exportCsv(req, res) {
       const criteria = parse(exportQuerySchema, req.query);

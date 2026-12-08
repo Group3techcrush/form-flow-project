@@ -74,6 +74,16 @@ const envSchema = z.object({
   SESSION_COOKIE_SECURE: withDefault(z.enum(['auto', 'true', 'false']), 'auto'),
   LOGIN_RATE_LIMIT_WINDOW_MS: withDefault(intInRange(1000, 86_400_000), 900_000),
   LOGIN_RATE_LIMIT_MAX: withDefault(intInRange(1, 100000), 10),
+
+  // End user accounts and sessions.
+  USER_SESSION_TTL_HOURS: withDefault(intInRange(1, 720), 24),
+  USER_LOGIN_RATE_LIMIT_WINDOW_MS: withDefault(intInRange(1000, 86_400_000), 900_000),
+  USER_LOGIN_RATE_LIMIT_MAX: withDefault(intInRange(1, 100000), 5),
+  REGISTER_RATE_LIMIT_WINDOW_MS: withDefault(intInRange(1000, 86_400_000), 900_000),
+  REGISTER_RATE_LIMIT_MAX: withDefault(intInRange(1, 100000), 5),
+  PASSWORD_CHANGE_RATE_LIMIT_WINDOW_MS: withDefault(intInRange(1000, 86_400_000), 900_000),
+  PASSWORD_CHANGE_RATE_LIMIT_MAX: withDefault(intInRange(1, 100000), 5),
+  EMAIL_VERIFICATION_ENABLED: withDefault(z.enum(['true', 'false']), 'false'),
 });
 
 function readSecretFile(path, issues, name) {
@@ -175,6 +185,23 @@ export function loadConfig(source = process.env) {
       sessionTtlMs: env.SESSION_TTL_HOURS * 3_600_000,
       cookieSecure: env.SESSION_COOKIE_SECURE,
       loginRateLimit: Object.freeze({ windowMs: env.LOGIN_RATE_LIMIT_WINDOW_MS, max: env.LOGIN_RATE_LIMIT_MAX }),
+    }),
+    auth: Object.freeze({
+      sessionTtlMs: env.USER_SESSION_TTL_HOURS * 3_600_000,
+      cookieSecure: env.SESSION_COOKIE_SECURE,
+      emailVerificationEnabled: env.EMAIL_VERIFICATION_ENABLED === 'true',
+      loginRateLimit: Object.freeze({
+        windowMs: env.USER_LOGIN_RATE_LIMIT_WINDOW_MS,
+        max: env.USER_LOGIN_RATE_LIMIT_MAX,
+      }),
+      registerRateLimit: Object.freeze({
+        windowMs: env.REGISTER_RATE_LIMIT_WINDOW_MS,
+        max: env.REGISTER_RATE_LIMIT_MAX,
+      }),
+      passwordChangeRateLimit: Object.freeze({
+        windowMs: env.PASSWORD_CHANGE_RATE_LIMIT_WINDOW_MS,
+        max: env.PASSWORD_CHANGE_RATE_LIMIT_MAX,
+      }),
     }),
   });
 }

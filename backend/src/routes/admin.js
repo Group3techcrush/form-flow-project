@@ -1,17 +1,20 @@
 import express, { Router } from 'express';
+import { Capabilities, requireCapability } from '../auth/permissions.js';
 import { createAdminController } from '../controllers/adminController.js';
 import { adminNoStore, rejectCrossSite, requireAdmin } from '../middleware/admin.js';
 import { methodNotAllowed } from '../middleware/notFound.js';
 import { requireJson } from '../middleware/requireJson.js';
 import { createAdminAuthService } from '../services/adminAuthService.js';
 import { createAdminSubmissionService } from '../services/adminSubmissionService.js';
+import { createAdminUserService } from '../services/adminUserService.js';
 
 const ADMIN_JSON_LIMIT = '4kb';
 
 /**
  * Admin console API, mounted at /api/admin. Every route except sign in and
- * sign out requires a session. Read only access to submissions, plus
- * "mark as opened". See docs/API.md and DECISIONS D-22 to D-26.
+ * sign out requires a staff session and a capability (src/auth/permissions.js).
+ * Read only access to submissions plus "mark as opened", and end user account
+ * management. See docs/API.md and DECISIONS D-22 to D-26 and D-45.
  */
 export function createAdminRouter({ config, db, loginLimiter }) {
   const router = Router();
@@ -20,6 +23,7 @@ export function createAdminRouter({ config, db, loginLimiter }) {
   const admin = createAdminController({
     auth,
     submissions,
+    users: createAdminUserService({ db }),
     cookie: { ttlMs: config.admin.sessionTtlMs, cookieSecure: config.admin.cookieSecure },
   });
   const signedIn = requireAdmin(auth);
@@ -36,11 +40,20 @@ export function createAdminRouter({ config, db, loginLimiter }) {
     .delete(rejectCrossSite, admin.logout)
     .all(methodNotAllowed(['GET', 'HEAD', 'POST', 'DELETE']));
 
-  router.route('/stats').get(signedIn, admin.stats).all(readOnly);
-  router.route('/submissions').get(signedIn, admin.list).all(readOnly);
-  router.route('/submissions/export').get(signedIn, admin.exportCsv).all(readOnly);
-  router.route('/submissions/:id').get(signedIn, admin.get).all(readOnly);
-  router.route('/submissions/:id/read').post(...json, signedIn, admin.markRead).all(postOnly);
+  const C = Capabilities;
+  const can = (capability) => [signedIn, requireCapability(capability)];
+
+  router.route('/stats').get(...can(C.GLOBAL_STATS_READ), admin.stats).all(readOnly);
+  router.route('/submissions').get(...can(C.ANY_SUBMISSIONS_READ), admin.list).all(readOnly);
+  router.route('/submissions/export').get(...can(C.SUBMISSIONS_EXPORT), admin.exportCsv).all(readOnly);
+  router.route('/submissions/read').post(...json, ...can(C.SUBMISSIONS_MARK_READ), admin.markManyRead).all(postOnly);
+  router.route('/submissions/:id').get(...can(C.ANY_SUBMISSIONS_READ), admin.get).all(readOnly);
+  router.route('/submissions/:id/read').post(...json, ...can(C.SUBMISSIONS_MARK_READ), admin.markRead).all(postOnly);
+
+  router.route('/users').get(...can(C.USERS_READ), admin.listUsers).all(readOnly);
+  router.route('/users/:id').get(...can(C.USERS_READ), admin.getUser).all(readOnly);
+  router.route('/users/:id/deactivate').post(...json, ...can(C.USERS_MANAGE), admin.deactivateUser).all(postOnly);
+  router.route('/users/:id/reactivate').post(...json, ...can(C.USERS_MANAGE), admin.reactivateUser).all(postOnly);
 
   return router;
 }

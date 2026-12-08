@@ -70,7 +70,7 @@ function toApiError(response, body) {
 
 /**
  * fetch wrapper with a timeout, JSON handling and error envelope mapping.
- * Resolves with the parsed JSON body on 2xx, otherwise throws ApiError.
+ * Resolves with the parsed JSON body on 2xx (null for 204), otherwise throws ApiError.
  */
 export async function apiRequest(path, { method = 'GET', body, timeoutMs = DEFAULT_TIMEOUT_MS, signal } = {}) {
   if (!path.startsWith('/api/')) throw new Error('apiRequest only accepts relative /api/ paths')
@@ -101,6 +101,9 @@ export async function apiRequest(path, { method = 'GET', body, timeoutMs = DEFAU
     clearTimeout(timer)
     signal?.removeEventListener('abort', onAbort)
   }
+
+  // 204 No Content: success with nothing to read (sign out, revoke a session, delete the account).
+  if (response.status === 204) return null
 
   const data = await readJson(response)
   if (!response.ok) throw toApiError(response, data)

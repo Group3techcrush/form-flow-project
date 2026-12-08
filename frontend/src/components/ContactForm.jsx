@@ -3,13 +3,21 @@ import { submitContact } from '../api/client.js'
 import { errorMessageFor } from '../api/messages.js'
 import { FIELDS, LIMITS } from '../validation/limits.js'
 import { normalize, validate, validateField } from '../validation/validate.js'
-import FormField from './FormField.jsx'
+import { Button, ErrorSummary, TextField } from './ui/index.js'
 
 const EMPTY = Object.freeze({ name: '', email: '', message: '' })
+const LABELS = Object.freeze({ name: 'Name', email: 'Email', message: 'Message' })
 
-/** status: 'idle' | 'submitting' | 'success' | 'error' */
-export default function ContactForm() {
-  const [values, setValues] = useState(EMPTY)
+/**
+ * The contact form. status: 'idle' | 'submitting' | 'success' | 'error'.
+ * `initialValues` prefills fields (the dashboard passes the account's name and
+ * email); after a successful send the message is cleared and the prefill kept.
+ * `onSent(stored)` receives the stored message (with its id) so the caller can
+ * link to it.
+ */
+export default function ContactForm({ initialValues = EMPTY, onSent, title = 'Send us a message' }) {
+  const [start] = useState(() => ({ ...EMPTY, ...initialValues }))
+  const [values, setValues] = useState(start)
   const [errors, setErrors] = useState({})
   const [status, setStatus] = useState('idle')
   const [statusText, setStatusText] = useState('')
@@ -64,12 +72,13 @@ export default function ContactForm() {
     setStatusText('Sending your message...')
 
     try {
-      await submitContact(normalize(values), { signal: abortRef.current.signal })
-      setValues(EMPTY)
+      const stored = await submitContact(normalize(values), { signal: abortRef.current.signal })
+      setValues({ ...start, message: '' })
       setErrors({})
       setAttempted(false)
       setStatus('success')
       setStatusText('Thank you! Your message has been sent. We will get back to you soon.')
+      onSent?.(stored)
     } catch (err) {
       if (abortRef.current?.signal.aborted && err?.name === 'AbortError') return // unmounted
       const serverFieldErrors = {}
@@ -84,16 +93,18 @@ export default function ContactForm() {
   }
 
   const submitting = status === 'submitting'
-  const messageLength = values.message.trim().length
 
   return (
     <form ref={formRef} className="contact-form" onSubmit={handleSubmit} noValidate aria-busy={submitting} aria-labelledby="form-title">
       <h2 id="form-title" className="contact-form__title">
-        Send us a message
+        {title}
       </h2>
       <p className="contact-form__note">All fields are required.</p>
 
-      <FormField
+      {/* Announced as an alert; focus goes to the first invalid field instead. */}
+      {status === 'error' && <ErrorSummary errors={errors} labels={LABELS} takeFocus={false} />}
+
+      <TextField
         id="name"
         label="Name"
         type="text"
@@ -101,11 +112,10 @@ export default function ContactForm() {
         value={values.name}
         onChange={handleChange}
         onBlur={handleBlur}
-        maxLength={LIMITS.name.max}
         error={errors.name}
         readOnly={submitting}
       />
-      <FormField
+      <TextField
         id="email"
         label="Email"
         type="email"
@@ -120,7 +130,7 @@ export default function ContactForm() {
         error={errors.email}
         readOnly={submitting}
       />
-      <FormField
+      <TextField
         id="message"
         label="Message"
         multiline
@@ -128,16 +138,14 @@ export default function ContactForm() {
         value={values.message}
         onChange={handleChange}
         onBlur={handleBlur}
-        maxLength={LIMITS.message.max}
-        hint={`${messageLength} / ${LIMITS.message.max} characters (minimum ${LIMITS.message.min})`}
+        counter={LIMITS.message}
         error={errors.message}
         readOnly={submitting}
       />
 
-      <button type="submit" className="button" disabled={submitting} aria-disabled={submitting}>
-        {submitting && <span className="button__spinner" aria-hidden="true" />}
+      <Button type="submit" block loading={submitting}>
         {submitting ? 'Sending...' : 'Send message'}
-      </button>
+      </Button>
 
       <div
         role="status"

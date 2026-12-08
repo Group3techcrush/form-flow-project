@@ -1,0 +1,304 @@
+/* Application shell shared by the user dashboard and the admin console. */
+
+.shell {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.shell-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--topbar-height);
+  padding: var(--space-2) var(--space-3);
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  /* A strip of the realm accent, so the user dashboard and the admin console never look alike. */
+  box-shadow: inset 0 3px 0 var(--accent);
+}
+.shell-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--tap);
+  color: var(--text);
+  text-decoration: none;
+}
+.shell-brand__name {
+  font-weight: var(--weight-bold);
+  font-size: var(--text-lg);
+}
+.shell-topbar__actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.shell-topbar > .badge {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* Very narrow screens (320px phones): the logo stands for the name, which screen readers still hear. */
+@media (max-width: 29.99rem) {
+  .shell-topbar {
+    gap: var(--space-1);
+    padding-inline: var(--space-2);
+  }
+  /* The theme toggle moves into the navigation drawer. */
+  .shell-topbar__theme {
+    display: none;
+  }
+  .shell-topbar .shell-brand__name {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+}
+
+.shell-body {
+  flex: 1;
+  display: flex;
+  min-width: 0;
+}
+
+.shell-nav__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-1);
+}
+.shell-nav__link {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--tap);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  text-decoration: none;
+  font-weight: var(--weight-medium);
+}
+.shell-nav__link:hover {
+  background: var(--accent-soft);
+}
+.shell-nav__link[aria-current='page'] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: var(--weight-bold);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.shell-nav__link svg {
+  flex: none;
+}
+
+/* Sidebar: from 64rem only. */
+.shell-nav--sidebar {
+  display: none;
+}
+@media (min-width: 64rem) {
+  .shell-topbar__menu {
+    display: none;
+  }
+  .shell-nav--sidebar {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: var(--space-4);
+    position: sticky;
+    top: var(--topbar-height);
+    align-self: flex-start;
+    width: var(--sidebar-width);
+    height: calc(100dvh - var(--topbar-height));
+    padding: var(--space-4) var(--space-3);
+    background: var(--surface);
+    border-right: 1px solid var(--border);
+    transition: width var(--duration) var(--ease);
+    overflow-y: auto;
+  }
+  .shell--collapsed .shell-nav--sidebar {
+    width: var(--sidebar-collapsed);
+  }
+  .shell--collapsed .shell-nav__link {
+    justify-content: center;
+    padding: var(--space-2);
+  }
+}
+.shell-nav__collapse {
+  justify-content: flex-start;
+  color: var(--text-muted);
+  font-weight: var(--weight-medium);
+}
+.shell--collapsed .shell-nav__collapse {
+  justify-content: center;
+}
+
+.shell-main {
+  flex: 1;
+  min-width: 0;
+}
+.shell-main:focus {
+  outline: none;
+}
+.shell-main__inner {
+  width: 100%;
+  max-width: var(--content-max);
+  margin: 0 auto;
+  padding: var(--space-5) var(--space-4) var(--space-7);
+  display: grid;
+  gap: var(--space-5);
+  align-content: start;
+}
+@media (min-width: 48rem) {
+  .shell-main__inner {
+    padding: var(--space-6) var(--space-6) var(--space-8);
+  }
+}
+.shell-main__title {
+  font-size: var(--text-2xl);
+  letter-spacing: -0.01em;
+}
+.shell-main__title:focus {
+  outline: none;
+}
+.shell-main__title:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 4px;
+}
+
+.breadcrumbs ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+.breadcrumbs li + li::before {
+  content: '/';
+  margin-right: var(--space-1);
+  color: var(--text-muted);
+}
+.breadcrumbs a {
+  color: var(--accent);
+}
+
+/* Drawer: narrow screens. */
+.shell-drawer-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: var(--overlay);
+}
+.shell-drawer {
+  width: min(85vw, 20rem);
+  height: 100%;
+  display: grid;
+  grid-template-rows: auto 1fr;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  background: var(--surface);
+  box-shadow: var(--shadow-lg);
+  animation: shell-drawer-in var(--duration) var(--ease);
+}
+.shell-drawer__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+@keyframes shell-drawer-in {
+  from {
+    transform: translateX(-100%);
+  }
+}
+
+/* Sign in pages (user and admin): a centred card outside the shell. */
+.auth-page {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+  background: var(--bg);
+  color: var(--text);
+}
+.auth-page__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-2) var(--space-4);
+}
+.auth-page__main {
+  flex: 1;
+  display: grid;
+  align-content: start;
+  justify-items: center;
+  gap: var(--space-4);
+  padding: var(--space-5) var(--space-4) var(--space-8);
+}
+.auth-page__main:focus {
+  outline: none;
+}
+@media (min-width: 48rem) {
+  .auth-page__main {
+    padding-top: var(--space-8);
+  }
+}
+.auth-card {
+  width: min(100%, 28rem);
+  display: grid;
+  gap: var(--space-4);
+  padding: var(--space-6) var(--space-5);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-md);
+}
+.auth-card__title {
+  font-size: var(--text-2xl);
+}
+.auth-card__intro {
+  color: var(--text-muted);
+}
+.auth-form {
+  display: grid;
+  gap: var(--space-4);
+}
+.auth-notice {
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
+  color: var(--text);
+  border: 1px solid var(--accent);
+}
+.auth-page__footer {
+  color: var(--text-muted);
+}
+
+.auth-page__brandline {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.auth-page {
+  box-shadow: inset 0 3px 0 var(--accent);
+}
+
+.shell-drawer__tools {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}

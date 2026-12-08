@@ -1,0 +1,164 @@
+/*
+ * FormFlow design tokens. The one place for colours, spacing, type, radii,
+ * shadows and motion. Components use the semantic names only.
+ *
+ * Themes: <html data-theme="light|dark"> is set before first paint by
+ * public/theme-init.js (system preference unless the user chose one).
+ * Realm: data-realm="admin" on a container switches the accent, so the admin
+ * console never looks like the user dashboard.
+ *
+ * Contrast (WCAG 2.2 AA) is checked by src/styles/tokens.test.js: text pairs
+ * at least 4.5:1, borders of controls and focus rings at least 3:1.
+ *
+ * Breakpoints (CSS variables cannot be used in media queries, so these are
+ * literal values; src/styles/breakpoints.js has the same numbers for scripts):
+ *   sm 30rem (480px), md 48rem (768px), lg 64rem (1024px), xl 80rem (1280px).
+ */
+
+:root,
+[data-theme='light'] {
+  color-scheme: light;
+  /* theme:light:start */
+  --bg: #f4f6f8;
+  --surface: #ffffff;
+  --surface-raised: #ffffff;
+  --text: #1a202c;
+  --text-muted: #4b5563;
+  --border: #e2e6eb;
+  --border-strong: #6b7280;
+  --accent: #1d4ed8;
+  --accent-hover: #1e40af;
+  --accent-contrast: #ffffff;
+  --accent-soft: #eff6ff;
+  --success: #065f46;
+  --success-soft: #ecfdf5;
+  --warning: #92400e;
+  --warning-soft: #fffbeb;
+  --danger: #b91c1c;
+  --danger-soft: #fef2f2;
+  --focus: #1d4ed8;
+  /* theme:light:end */
+  --overlay: rgb(15 23 42 / 0.45);
+  --skeleton: #e5e9ef;
+  --shadow-sm: 0 1px 2px rgb(15 23 42 / 0.06);
+  --shadow-md: 0 4px 16px rgb(15 23 42 / 0.08);
+  --shadow-lg: 0 12px 32px rgb(15 23 42 / 0.16);
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+  /* theme:dark:start */
+  --bg: #0b1220;
+  --surface: #111a2b;
+  --surface-raised: #172236;
+  --text: #e6e9ef;
+  --text-muted: #a5afbd;
+  --border: #243044;
+  --border-strong: #7d899b;
+  --accent: #7cb3fb;
+  --accent-hover: #a5cbfd;
+  --accent-contrast: #0b1220;
+  --accent-soft: #16284a;
+  --success: #4ade9b;
+  --success-soft: #0f2a22;
+  --warning: #fbbf24;
+  --warning-soft: #2b2111;
+  --danger: #fb8a8a;
+  --danger-soft: #2c1517;
+  --focus: #93c5fd;
+  /* theme:dark:end */
+  --overlay: rgb(0 0 0 / 0.6);
+  --skeleton: #1f2b40;
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.4);
+  --shadow-md: 0 4px 16px rgb(0 0 0 / 0.45);
+  --shadow-lg: 0 12px 32px rgb(0 0 0 / 0.6);
+}
+
+/* Admin realm: violet accent instead of blue. */
+[data-realm='admin'] {
+  /* realm:admin-light:start */
+  --accent: #6d28d9;
+  --accent-hover: #5b21b6;
+  --accent-contrast: #ffffff;
+  --accent-soft: #f5f3ff;
+  --focus: #6d28d9;
+  /* realm:admin-light:end */
+}
+[data-theme='dark'] [data-realm='admin'],
+[data-theme='dark'][data-realm='admin'] {
+  /* realm:admin-dark:start */
+  --accent: #c4b5fd;
+  --accent-hover: #ddd6fe;
+  --accent-contrast: #0b1220;
+  --accent-soft: #251d40;
+  --focus: #c4b5fd;
+  /* realm:admin-dark:end */
+}
+
+:root {
+  /* Spacing scale (4px steps at the small end). */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+  --space-7: 3rem;
+  --space-8: 4rem;
+
+  /* Type scale. */
+  --font: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-md: 1rem;
+  --text-lg: 1.125rem;
+  --text-xl: 1.375rem;
+  --text-2xl: 1.75rem;
+  --text-3xl: 2.25rem;
+  --leading: 1.5;
+  --leading-tight: 1.2;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-bold: 650;
+
+  /* Radii. */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 16px;
+  --radius-full: 999px;
+
+  /* Motion. Durations collapse to almost zero under prefers-reduced-motion (base.css). */
+  --duration-fast: 120ms;
+  --duration: 200ms;
+  --duration-slow: 320ms;
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+
+  /* Sizes. */
+  --tap: 44px; /* minimum touch target */
+  --sidebar-width: 15rem;
+  --sidebar-collapsed: 4.25rem;
+  --topbar-height: 3.75rem;
+  --content-max: 72rem;
+}
+
+/* Older names still used by the admin console (until Phase 5). Declared again on every theme and
+   realm container, because a custom property that refers to another is resolved where it is declared. */
+:root,
+[data-theme],
+[data-realm] {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-text: var(--text);
+  --color-muted: var(--text-muted);
+  --color-border: var(--border-strong);
+  --color-primary: var(--accent);
+  --color-primary-hover: var(--accent-hover);
+  --color-focus: var(--focus);
+  --color-error: var(--danger);
+  --color-error-bg: var(--danger-soft);
+  --color-success: var(--success);
+  --color-success-bg: var(--success-soft);
+  --radius: var(--radius-md);
+  --shadow: var(--shadow-md);
+}

@@ -4,7 +4,9 @@ import { generateDrizzleJson, generateMigration } from 'drizzle-kit/api';
 import { describe, expect, it } from 'vitest';
 import { MIGRATIONS_FOLDER, listMigrations } from '../../src/db/migrate.js';
 import * as schema from '../../src/db/schema.js';
+import { USER_EVENT_TYPES } from '../../src/models/user.js';
 import { SUBMISSION_LIMITS as L } from '../../src/validation/submissionLimits.js';
+import { USER_LIMITS as U } from '../../src/validation/userLimits.js';
 
 const journal = JSON.parse(readFileSync(join(MIGRATIONS_FOLDER, 'meta', '_journal.json'), 'utf8'));
 const latest = journal.entries.at(-1);
@@ -19,11 +21,20 @@ describe('migrations match the table definitions (drift guard)', () => {
     expect(statements).toEqual([]);
   });
 
-  it('the frozen SQL holds the current submission limits', () => {
-    const sql = readFileSync(join(MIGRATIONS_FOLDER, `${latest.tag}.sql`), 'utf8');
-    expect(sql).toContain(`BETWEEN ${L.name.min} AND ${L.name.max}`);
-    expect(sql).toContain(`<= ${L.email.max}`);
-    expect(sql).toContain(`BETWEEN ${L.message.min} AND ${L.message.max}`);
+  it('the frozen SQL holds the current submission and user limits', () => {
+    const initialSql = readFileSync(join(MIGRATIONS_FOLDER, `${journal.entries[0].tag}.sql`), 'utf8');
+    expect(initialSql).toContain(`BETWEEN ${L.name.min} AND ${L.name.max}`);
+    expect(initialSql).toContain(`<= ${L.email.max}`);
+    expect(initialSql).toContain(`BETWEEN ${L.message.min} AND ${L.message.max}`);
+
+    const migrationSql = (tag) => readFileSync(join(MIGRATIONS_FOLDER, `${tag}.sql`), 'utf8');
+    const userSql = migrationSql('0001_add_user_accounts');
+    expect(userSql).toContain(`BETWEEN ${U.displayName.min} AND ${U.displayName.max}`);
+    expect(userSql).toContain(`<= ${U.email.max}`);
+    expect(userSql).toContain(`BETWEEN ${U.userAgentLabel.min} AND ${U.userAgentLabel.max}`);
+
+    const eventsSql = migrationSql('0002_add_user_events');
+    for (const type of USER_EVENT_TYPES) expect(eventsSql).toContain(`'${type}'`);
   });
 
   it('lists every journal entry with a tag, a timestamp and a hash, oldest first', () => {

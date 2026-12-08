@@ -91,6 +91,8 @@ Writing a migration (developers):
 2. Run `cd backend && npm run db:generate -- --name short_description`.
 3. Read the generated SQL file. Then run `npm test`: the drift test passes only when the tables and the migrations agree.
 
+Before applying migrations to a database that holds real data, take a backup first (see "Backup and restore"); for example the user account migrations `0001` to `0003` only add tables and columns, but a backup is still the rule. Never use `down -v` or anything that removes the `postgres_data` volume.
+
 Rules: never edit or delete an applied migration; keep changes backward compatible (add nullable columns or columns with defaults, widen rather than narrow, bump `schema_version` for new writes), so the previous release still works during a rollback.
 
 ## Database access
@@ -228,7 +230,7 @@ Do not run migrations backwards. Migrations are additive and backward compatible
 
 ## Admin console
 
-The admin console is at `http://<host>/admin`. Staff sign in there to see every message: who sent it, when, that it was delivered, and whether it has been opened. It is read only, apart from recording who opened a message first. There is no sign up page: accounts are managed from the command line on the server.
+The admin console is at `http://<host>/admin`. Staff sign in there to see every message: who sent it, when, whether it came from a registered user or an anonymous visitor, that it was delivered, and whether it has been opened. Staff can mark messages as opened (one by one by opening them, or several at once with the check boxes and "Mark as opened"), export the filtered list as CSV, and manage end user accounts under "Users". The console has the violet accent and an "Admin console" badge, so it cannot be mistaken for a user's own dashboard. There is no sign up page for staff: staff accounts are managed from the command line on the server.
 
 ### Create the first account
 
@@ -272,6 +274,48 @@ After changing them, run `dc up -d` to recreate the backend.
 1. "Too many sign in attempts": wait 15 minutes, or restart the backend (`dc restart backend`) to clear the in memory counter.
 2. Forgotten password: run `reset-password` as shown above.
 3. All admins lost: run `create` with a new username. Access to the server is the root of trust.
+
+## User accounts
+
+Visitors can register at `/register` (accounts are optional; the contact form works without one). A signed in person has their own dashboard at `/dashboard`: their messages and whether staff have read them, their activity, and settings at `/account` (name, theme, time zone, password, sessions, account deletion). They only ever see their own data.
+
+### Managing user accounts
+
+1. Open `/admin/users` and search by part of the email or name; filter by Active or Deactivated.
+2. Open an account to see when it joined, its last sign in, how many messages it sent and how many sessions are signed in, and its message history ("Open in messages" shows them with every filter of the messages screen).
+3. "Deactivate account" asks for confirmation, then signs the person out everywhere at once and blocks sign in. Their messages and data are kept. "Reactivate account" allows sign in again with the same password.
+4. The same actions exist in the API for scripts: `GET /api/admin/users?q=...`, `POST /api/admin/users/<id>/deactivate` or `/reactivate` with body `{}`.
+5. A person who forgot their password: there is no reset by email yet (no mail service). Confirm who they are by another channel. Then either they create a new account, or you deactivate the old one.
+6. Staff cannot see passwords, cannot sign in as a user and cannot change a user's email. People delete their own account from `/account` (their messages stay with staff, without the link to the account).
+
+### Revoking sessions
+
+1. A person can end one session ("Sign out this session") or all of them ("Sign out everywhere") under `/account`. Changing the password also ends every other session.
+2. Staff end every session of an account by deactivating it (above). Reactivating does not bring old sessions back; the person signs in again.
+3. To end every user session of the whole site at once (for example after a leaked database copy), run as the superuser. Nobody is deleted and accounts stay active; everyone simply signs in again:
+
+```bash
+dc exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -c "DELETE FROM user_sessions"'
+```
+
+### A compromised user account
+
+1. Disable it at once (step 2 above). Every session ends immediately.
+2. If the admin API is unavailable, do the same in the database as the superuser (the change is reversible):
+
+```bash
+dc exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -v id="<user id>"' <<'SQL'
+BEGIN;
+UPDATE users SET active = false WHERE id = :'id';
+DELETE FROM user_sessions WHERE user_id = :'id';
+COMMIT;
+SQL
+```
+
+3. Check what the account did: `SELECT type, created_at FROM user_events WHERE user_id = '<user id>' ORDER BY created_at DESC LIMIT 50;` and its messages with `GET /api/admin/submissions?userId=<id>`.
+4. Once the owner has been reached and has chosen a new password, reactivate the account. Their password change ends every other session.
+
+Backend logs record account changes as `admin changed a user account` with `action`, `adminId` and `targetUserId`, never names or emails.
 
 ## Credentials
 

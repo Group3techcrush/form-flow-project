@@ -102,6 +102,11 @@ describe('api client', () => {
     await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
   })
 
+  it('resolves a 204 No Content with null', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 204 })))
+    await expect(apiRequest('/api/auth/logout', { method: 'POST' })).resolves.toBeNull()
+  })
+
   it('treats a 2xx without JSON as BAD_RESPONSE', async () => {
     mockFetch({ 'GET /api/version': () => htmlResponse(200, '<html></html>') })
     await expect(apiRequest('/api/version')).rejects.toMatchObject({ code: 'BAD_RESPONSE' })
