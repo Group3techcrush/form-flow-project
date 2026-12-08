@@ -1,0 +1,19 @@
+# Caddy: HTTPS in front of the FormFlow frontend (docker-compose.https.yml).
+# SITE_ADDRESS comes from .env, for example formflow-demo.uksouth.cloudapp.azure.com.
+# Plain HTTP requests are redirected to HTTPS automatically.
+
+{
+	servers {
+		# HTTP/1.1 and HTTP/2 only: the VM firewall opens TCP 80 and 443, not UDP.
+		protocols h1 h2
+	}
+}
+
+{$SITE_ADDRESS} {
+	reverse_proxy frontend:8080
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+}

@@ -215,6 +215,20 @@ dc ps
 
 4. Record the deployed tag (for example in the deploy log) so the previous one is known for rollback.
 
+## HTTPS on a server (Azure VM)
+
+The beginner guide for a single Ubuntu VM that builds the images itself is [DEPLOY_AZURE.md](DEPLOY_AZURE.md). In short:
+
+1. `docker-compose.https.yml` adds Caddy in front of Nginx. Caddy publishes ports 80 and 443, gets a Let's Encrypt certificate for `SITE_ADDRESS` from `.env`, and redirects HTTP to HTTPS. Nginx no longer publishes a port. The certificates live in the `formflow_caddy_data` volume: never delete it, Let's Encrypt limits how often a name can be issued again.
+2. With two proxies in front of the API the overlay sets `TRUST_PROXY=2` (so rate limits see the visitor's address, not Caddy's) and `SESSION_COOKIE_SECURE=true`. These override the values in `.env`.
+3. On such a server use this alias instead of the one above, so every command includes the overlay:
+
+```bash
+alias dc='docker compose -f docker-compose.yml -f docker-compose.https.yml'
+```
+
+4. `scripts/make-server-env.sh <site address>` writes `.env` with new random passwords and refuses to overwrite an existing one. `scripts/deploy.sh` pulls `main`, backs up the database (private file in `backups/`, checked with `pg_restore --list`), builds, migrates, starts, and checks `/api/version` over HTTPS. `scripts/server-setup.sh` installs Docker from Ubuntu's packages and adds 2 GB of swap.
+
 ## Roll back by tag
 
 Rollback is a deploy of the previous tag. The volume and the data are not touched.

@@ -92,6 +92,10 @@ jobs:
             -e "s/^DB_MIGRATE_PASSWORD=.*/DB_MIGRATE_PASSWORD=$(openssl rand -hex 16)/" \
             -e "s/^GIT_SHA=.*/GIT_SHA=${GITHUB_SHA}/" \
             .env
+      - name: Check the server files (HTTPS overlay and deploy scripts)
+        run: |
+          SITE_ADDRESS=ci.example.com docker compose -f docker-compose.yml -f docker-compose.https.yml config --quiet
+          shellcheck scripts/*.sh
       - name: Start the production compose file
         run: docker compose -f docker-compose.yml up -d --build
       - name: Wait for the API through Nginx
