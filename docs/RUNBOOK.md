@@ -189,7 +189,7 @@ dc exec -T backend node scripts/import-mongo-export.js --map < mongo-export.json
 
 ## Deploy by tag
 
-CI publishes images to GHCR tagged `sha-<short sha>` for every push to `main`, plus `<version>` and `<major>.<minor>` for tags `v<version>`. A deploy selects one tag for both images.
+CI publishes images to GHCR tagged `sha-<short sha>` for every push to `main`, plus `<version>` and `<major>.<minor>` for tags `v<version>`. A deploy selects one tag for both images. Every image is built for `linux/amd64` and `linux/arm64` (D-67), so the same tag runs on x86 and ARM64 VMs; Docker pulls the right one by itself. CI fails the publish job if either platform is missing.
 
 1. Take a backup (see above).
 2. Set the tag and deploy:

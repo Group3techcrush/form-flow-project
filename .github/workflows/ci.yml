@@ -204,6 +204,11 @@ jobs:
             echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/formflow-${{ matrix.service }}"
           } >> "$GITHUB_OUTPUT"
 
+      # QEMU lets the amd64 runner also build the arm64 image (for ARM64 VMs).
+      - uses: docker/setup-qemu-action@v4
+        with:
+          platforms: arm64
+
       - uses: docker/setup-buildx-action@v4
 
       - name: Image tags
@@ -229,6 +234,7 @@ jobs:
         uses: docker/build-push-action@v7
         with:
           context: ./${{ matrix.service }}
+          platforms: linux/amd64,linux/arm64
           push: ${{ github.event_name == 'push' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
@@ -238,6 +244,17 @@ jobs:
             BUILD_TIME=${{ steps.release.outputs.build_time }}
           cache-from: type=gha,scope=${{ matrix.service }}
           cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+
+      - name: Check the published image supports amd64 and arm64
+        if: github.event_name == 'push'
+        run: |
+          set -euo pipefail
+          ref="${{ steps.release.outputs.image }}:sha-${GITHUB_SHA::7}"
+          platforms=$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}' \
+            | jq -r '.manifests[].platform | "\(.os)/\(.architecture)"')
+          echo "$platforms"
+          grep -qx 'linux/amd64' <<< "$platforms"
+          grep -qx 'linux/arm64' <<< "$platforms"
 
   # Placeholder for Group 4. Disabled: no real hosts, users or keys live in this repository.
   # Intended flow (see docs/RUNBOOK.md, "Deploy by tag" and "Roll back by tag"):
