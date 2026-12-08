@@ -1,5 +1,7 @@
 import { randomBytes, scrypt as scryptCb, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
+import { USER_LIMITS } from '../validation/userLimits.js';
+import { isCommonPassword } from './commonPasswords.js';
 
 const scrypt = promisify(scryptCb);
 
@@ -16,13 +18,31 @@ const KEY_LENGTH = 32;
 const SALT_LENGTH = 16;
 
 export const PASSWORD_POLICY = Object.freeze({ min: 12, max: 256 });
+export const USER_PASSWORD_POLICY = Object.freeze({
+  min: USER_LIMITS.password.min,
+  max: USER_LIMITS.password.max,
+});
 
-/** Returns an error message, or null when the password is acceptable. */
+/** Returns an error message, or null when the admin password is acceptable. */
 export function checkPasswordPolicy(password) {
   if (typeof password !== 'string') return 'Password must be a string';
   if (password.length < PASSWORD_POLICY.min) return `Password must be at least ${PASSWORD_POLICY.min} characters`;
   if (password.length > PASSWORD_POLICY.max) return `Password must be at most ${PASSWORD_POLICY.max} characters`;
   if (password.trim() !== password) return 'Password must not start or end with spaces';
+  return null;
+}
+
+/**
+ * End user password policy: 12 to 128 Unicode characters, no composition rules,
+ * no leading or trailing spaces, and not on the bundled 1,000 common passwords list.
+ */
+export function checkUserPasswordPolicy(password) {
+  if (typeof password !== 'string') return 'Password must be a string';
+  const length = [...password].length;
+  if (length < USER_PASSWORD_POLICY.min) return `Password must be at least ${USER_PASSWORD_POLICY.min} characters`;
+  if (length > USER_PASSWORD_POLICY.max) return `Password must be at most ${USER_PASSWORD_POLICY.max} characters`;
+  if (password.trim() !== password) return 'Password must not start or end with spaces';
+  if (isCommonPassword(password)) return 'Password is too common; choose a stronger password';
   return null;
 }
 

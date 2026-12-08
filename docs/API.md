@@ -28,14 +28,14 @@ Every error uses the same shape. `details` is present only for validation errors
 |---|---|---|
 | `VALIDATION_ERROR` | 400 | A field is missing, has the wrong type, fails a limit or format check, an unknown field is present, or the body is not a JSON object |
 | `UNAUTHORIZED` | 401 | Admin API only: no valid session (not signed in, expired, signed out or account disabled) |
-| `INVALID_CREDENTIALS` | 401 | Admin sign in only: wrong username or password, or the account is disabled (one message for all three) |
+| `INVALID_CREDENTIALS` | 401 | Sign in (admin or user): wrong username, email or password, or the account is disabled (one message for all). Also a wrong current password when a user changes their password or deletes their account |
 | `FORBIDDEN` | 403 | Admin API only: a state changing request that the browser marked as cross site |
 | `INVALID_JSON` | 400 | The body is not valid JSON, or is a JSON primitive (for example `"text"`) |
 | `UNSUPPORTED_MEDIA_TYPE` | 415 | `Content-Type` is not `application/json`, or the charset or content encoding is unsupported |
 | `PAYLOAD_TOO_LARGE` | 413 | The body is larger than 16 kB (backend) or 32 kB (Nginx) |
 | `NOT_FOUND` | 404 | Unknown path under `/api` |
 | `METHOD_NOT_ALLOWED` | 405 | Known path, wrong method. The `Allow` header lists the allowed methods |
-| `RATE_LIMITED` | 429 | Too many submissions, or too many failed admin sign ins, from one client IP. `Retry-After` gives seconds to wait |
+| `RATE_LIMITED` | 429 | Too many submissions, failed sign ins, registrations or password changes from one client IP. `Retry-After` gives seconds to wait |
 | `SERVICE_UNAVAILABLE` | 503 | The database (or the backend behind Nginx) is unreachable. `Retry-After: 5` |
 | `INTERNAL_ERROR` | 500 | Unexpected failure. The message is always generic; details are only in the server log |
 
@@ -275,6 +275,13 @@ Rules for every admin route:
 | `GET /api/admin/submissions/export` | The same list as a CSV download |
 | `GET /api/admin/submissions/<id>` | One message |
 | `POST /api/admin/submissions/<id>/read` | Record that the message was opened |
+| `POST /api/admin/submissions/read` | Record several messages as opened at once |
+| `GET /api/admin/users` | List and search end user accounts |
+| `GET /api/admin/users/<id>` | One account with its message and session counts |
+| `POST /api/admin/users/<id>/deactivate` | Disable an account and end all its sessions |
+| `POST /api/admin/users/<id>/reactivate` | Enable an account again |
+
+Each route needs a capability, checked on the server (`backend/src/auth/permissions.js`). The `admin` role has all of them: `stats:read:global`, `submissions:read:any`, `submissions:export`, `submissions:mark-read`, `users:read` and `users:manage`. A signed in admin without the capability gets `403 FORBIDDEN`.
 
 ### `POST /api/admin/session`
 
@@ -314,11 +321,12 @@ Deletes the session on the server and clears the cookie. Always `204 No Content`
 
 ```json
 {"total":10,"unread":9,"today":1,"last7Days":10,"last30Days":10,
+ "registeredUsers":3,"averageSecondsToRead":5400,
  "daily":[{"date":"2026-11-24","count":0}, "...", {"date":"2026-12-07","count":1}],
  "timeZone":"Africa/Lagos","generatedAt":"2026-12-07T11:55:22.261Z"}
 ```
 
-`unread` counts messages no admin has opened yet. `daily` always has 14 entries, oldest first, ending today.
+`unread` counts messages no admin has opened yet. `daily` always has 14 entries, oldest first, ending today. `registeredUsers` counts every end user account, active or not. `averageSecondsToRead` is the mean time from receipt to first opening over every opened message, rounded to whole seconds, or `null` while nothing has been opened.
 
 ### `GET /api/admin/submissions`
 
@@ -328,17 +336,19 @@ Deletes the session on the server and clears the cookie. Always `204 No Content`
 | `status` | `all`, `new` (never opened) or `read` (opened) | `all` |
 | `from`, `to` | ISO 8601 date and time with an offset, for example `2026-12-01T00:00:00.000Z`. Both ends are inclusive; `from` must not be after `to` | none |
 | `sort` | `newest` or `oldest` | `newest` |
+| `userId` | Only messages sent by this account (a UUID) | none |
+| `sender` | `all`, `anonymous` (sent without an account) or `registered` (sent while signed in) | `all` |
 | `page` | 1 or more | `1` |
 | `pageSize` | `10`, `25`, `50` or `100` | `25` |
 
 ```json
 {"items":[{"id":"019af1c2-7b3e-7d41-9a6c-3f2e8b7c1d05","name":"Amina Bello","email":"amina@example.com",
   "message":"Hello FormFlow, I would like a product demo next week.",
-  "createdAt":"2026-12-04T09:52:40.820Z","readAt":null,"readBy":null}],
+  "createdAt":"2026-12-04T09:52:40.820Z","readAt":null,"readBy":null,"userId":null}],
  "page":1,"pageSize":25,"total":10,"totalPages":1}
 ```
 
-`readAt` and `readBy` are `null` until an admin opens the message.
+`readAt` and `readBy` are `null` until an admin opens the message. `userId` is the account that sent it, or `null` for an anonymous message. The CSV export accepts the same `userId` and `sender` filters; its columns are unchanged.
 
 ### `GET /api/admin/submissions/export`
 
@@ -363,6 +373,205 @@ The file starts with a UTF-8 byte order mark so spreadsheet programs read accent
 
 Body `{}`. Records the current admin and time as `readBy` and `readAt` the first time; later calls by anyone change nothing. Returns `200 {"item":{...}}` with the stored values, or `404`.
 
+### `POST /api/admin/submissions/read`
+
+Marks several messages as opened in one request (the bulk action of the messages screen). Needs `submissions:mark-read`; the cross site and JSON rules of the admin API apply.
+
+```json
+{"ids":["019af1c2-7b3e-7d41-9a6c-3f2e8b7c1d05","019af1c2-7b3e-7d41-9a6c-3f2e8b7c1d06"]}
+```
+
+`ids` holds 1 to 100 UUIDs (`BULK_READ_MAX`); duplicates and letter case do not matter, any other field or a malformed id is `400 VALIDATION_ERROR`. Messages that are already opened keep their first `readAt` and `readBy`, and unknown ids are ignored, so repeating the request is harmless. The answer counts only the messages this request changed:
+
+```json
+{"updated":2}
+```
+
+The log line holds the admin's username and the two counts, never ids or message content.
+
+## User accounts API
+
+Visitors may create an account to follow their own messages. Accounts are optional: `POST /api/submissions` works without one. User accounts are separate from staff accounts: their own tables (`users`, `user_sessions`), their own cookie, and neither kind of session is accepted by the other's endpoints.
+
+Rules for every route under `/api/auth`:
+
+1. The session lives in the cookie `ff_user_session`: `HttpOnly`, `SameSite=Strict`, `Path=/api`, `Secure` over HTTPS (`SESSION_COOKIE_SECURE`), lifetime `USER_SESSION_TTL_HOURS` (default 24). The server stores only a SHA-256 hash of the token.
+2. Every response sends `Cache-Control: no-store` and `X-Robots-Tag: noindex, nofollow`.
+3. Requests that change something must not come from another site: a browser's `Sec-Fetch-Site` must be `same-origin` (or `none`). Browsers that do not send it must send an `Origin` matching the host. Otherwise `403 FORBIDDEN`.
+4. Bodies must be `application/json` (else `415`), at most 4 KB, with no unknown fields (else `400 VALIDATION_ERROR`, one detail per problem).
+5. Routes marked "signed in" answer `401 UNAUTHORIZED` without a valid session. If PostgreSQL is unreachable the answer is `503 SERVICE_UNAVAILABLE`.
+
+Field rules:
+
+| Field | Rules |
+|---|---|
+| `email` | Trimmed and lowercased; valid address; at most 254 characters |
+| `displayName` | Whitespace collapsed; 2 to 100 characters |
+| `password` (new) | 12 to 128 characters (Unicode characters, an emoji counts as one); no spaces at the start or end; no composition rules; refused if it is one of 1,000 very common passwords ("Password is too common; choose a stronger password") |
+
+| Method and path | Signed in | Purpose | Success |
+|---|---|---|---|
+| `POST /api/auth/register` | No | Create an account | `202` |
+| `POST /api/auth/login` | No | Sign in | `200`, sets the cookie |
+| `POST /api/auth/logout` | No | Sign out this browser | `204`, clears the cookie |
+| `GET /api/auth/me` | Yes | The signed in user | `200` |
+| `PATCH /api/auth/me` | Yes | Change display name, theme or time zone | `200` |
+| `POST /api/auth/password` | Yes | Change the password | `200`, sets a new cookie |
+| `GET /api/auth/sessions` | Yes | Active sessions | `200` |
+| `DELETE /api/auth/sessions` | Yes | Sign out everywhere | `204`, clears the cookie |
+| `DELETE /api/auth/sessions/<id>` | Yes | End one session | `204` (clears the cookie when it is the current one) |
+| `DELETE /api/auth/account` | Yes | Delete the account | `204`, clears the cookie |
+
+### `POST /api/auth/register`
+
+```json
+{"email":"ada@example.com","displayName":"Ada Lovelace","password":"correct horse battery staple"}
+```
+
+Always `202` with the same body, whether or not the address was already registered, so the endpoint cannot be used to find out who has an account. An existing account is never changed. The work done (one password hash) is the same in both cases, so timing does not tell either.
+
+```json
+{"message":"If this email is not already registered, your account has been created. You can now sign in."}
+```
+
+Errors: `400 VALIDATION_ERROR` with field details, `429 RATE_LIMITED` beyond `REGISTER_RATE_LIMIT_MAX` requests (default 5) every 15 minutes per IP. Every attempt counts.
+
+### `POST /api/auth/login`
+
+```json
+{"email":"ada@example.com","password":"correct horse battery staple"}
+```
+
+```json
+{"user":{"id":"019af2...","email":"ada@example.com","displayName":"Ada Lovelace","role":"user","emailVerifiedAt":null,"theme":"system","timeZone":"UTC","createdAt":"2026-12-08T09:10:11.000Z"},"expiresAt":"2026-12-09T09:10:11.000Z","emailVerificationEnabled":false}
+```
+
+A new session token is issued at every sign in, and a session the browser already held ends. Expired sessions of all users are deleted at the same time. Unknown email, wrong password and disabled account all give the same answer: `401 INVALID_CREDENTIALS` "Incorrect email or password". Failed attempts are limited per IP (`USER_LOGIN_RATE_LIMIT_MAX`, default 5 every 15 minutes); successful sign ins do not count.
+
+### `GET /api/auth/me`
+
+The same `user`, `expiresAt` and `emailVerificationEnabled` fields as the sign in answer. `theme` (`system`, `light` or `dark`, default `system`) and `timeZone` (an IANA name, default `UTC`) are the account's display preferences: the dashboard applies the theme on every device and shows times in that zone.
+
+### `PATCH /api/auth/me`
+
+```json
+{"displayName":"Ada King","theme":"dark","timeZone":"Africa/Lagos"}
+```
+
+Every field is optional, but at least one must be sent (otherwise `400` "Nothing to update"). `displayName` follows the registration rules, `theme` must be `system`, `light` or `dark`, and `timeZone` must be a time zone the server knows, at most 64 characters ("Unknown time zone"). Any other field, such as `email`, `role` or `active`, is `400 VALIDATION_ERROR`: the address and the password cannot be changed here. The database refuses an invalid theme or zone as well (CHECK constraints). Answers `200` with the same body as `GET /api/auth/me`. A deactivated account gets `401`. The log line names the changed fields, never their values.
+
+### `POST /api/auth/password`
+
+```json
+{"currentPassword":"correct horse battery staple","newPassword":"another strong passphrase 99"}
+```
+
+`200` with `user` and `expiresAt`. Every session of the account ends, including the current one, and a fresh session cookie is set, so other devices must sign in again. A wrong current password gives `401 INVALID_CREDENTIALS` "Current password is incorrect". Attempts are limited per IP (`PASSWORD_CHANGE_RATE_LIMIT_MAX`, default 5 every 15 minutes).
+
+### `GET /api/auth/sessions`
+
+```json
+{"items":[{"id":"019af2...","userAgentLabel":"Chrome on Linux","createdAt":"...","lastSeenAt":"...","expiresAt":"...","current":true}]}
+```
+
+Newest activity first. `userAgentLabel` is only a browser and operating system family; the raw browser header and the IP address are never stored. An id that is not a UUID, belongs to another account or does not exist gives `404 NOT_FOUND` on `DELETE /api/auth/sessions/<id>`.
+
+### `DELETE /api/auth/account`
+
+```json
+{"password":"correct horse battery staple"}
+```
+
+`204`. Deletes the account and all its sessions. Messages the user sent stay with the staff, no longer linked to any account (`user_id` becomes empty). A wrong password gives `401 INVALID_CREDENTIALS` "Incorrect password".
+
+### Linking messages to an account
+
+`POST /api/submissions` works as before. When the request carries a valid user session cookie, the new message is linked to that account (`user_id`). Without a session, or with an expired, revoked or unknown one, the message is stored anonymously and nothing is refused. The account is never taken from the body: `user_id`, `userId` or any other extra field is rejected with `400 VALIDATION_ERROR`, as before. Messages sent before an account existed are never linked, not even when the email address matches.
+
+### Email verification
+
+There is no mail service yet, so addresses are not verified: `emailVerifiedAt` stays `null` and `emailVerificationEnabled` is `false` (`EMAIL_VERIFICATION_ENABLED`). Anything that depends on a verified address, such as linking messages sent before the account existed, stays off.
+
+## User dashboard API
+
+The signed in user's own data, under `/api/me`. Every route is `GET` only (`405` otherwise), needs a user session (`401 UNAUTHORIZED` without one; an admin session does not count), and answers `Cache-Control: no-store`. The account always comes from the session. If PostgreSQL is unreachable the answer is `503 SERVICE_UNAVAILABLE`. Nothing under `/api/me` changes read tracking.
+
+| Method and path | Capability | Purpose |
+|---|---|---|
+| `GET /api/me/submissions` | `submissions:read:own` | The user's messages, newest first |
+| `GET /api/me/submissions/<id>` | `submissions:read:own` | One of the user's messages |
+| `GET /api/me/stats` | `stats:read:own` | Totals, time until read, messages per week |
+| `GET /api/me/activity` | `activity:read:own` | Recent activity |
+
+### `GET /api/me/submissions`
+
+| Parameter | Values | Default |
+|---|---|---|
+| `q` | Text in the message, case insensitive, at most 100 characters, matched literally | none |
+| `status` | `all`, `unread` (not yet opened by staff) or `read` | `all` |
+| `from`, `to` | ISO 8601 date and time with an offset; both inclusive; `from` not after `to` | none |
+| `limit` | 1 to 50 | `20` |
+| `cursor` | The `nextCursor` of the previous page | none (first page) |
+
+```json
+{"items":[{"id":"019af2...","name":"Ada Lovelace","email":"ada@example.com","message":"Hello, I have a question about pricing.",
+  "createdAt":"2026-12-08T09:30:00.000Z","delivery":"delivered","status":"read","readAt":"2026-12-08T11:02:13.120Z"}],
+ "nextCursor":"eyJ0IjoiMjAyNi0xMi0wOFQwOTozMDowMC4wMDBaIiwiaSI6IjAxOWFmMi4uLiJ9"}
+```
+
+Pages are keyset based: pass `nextCursor` back as `cursor` until it is `null`. Messages added meanwhile never cause repeats or gaps. A cursor is opaque; a changed or invented one gives `400 VALIDATION_ERROR` on `cursor`. Users see when staff read their message, but never which staff member.
+
+### `GET /api/me/submissions/<id>`
+
+`200` with `{"item":{...}}` in the same shape. A message of another account answers exactly like one that does not exist: `404 NOT_FOUND` "Message not found", so ids cannot be probed.
+
+### `GET /api/me/stats?tz=<IANA time zone>&weeks=<1 to 52>`
+
+```json
+{"total":25,"read":20,"unread":5,"averageSecondsToRead":5400,
+ "weekly":[{"weekStart":"2026-11-30","count":3},{"weekStart":"2026-12-07","count":2}],
+ "timeZone":"Africa/Lagos","generatedAt":"2026-12-08T12:00:00.000Z"}
+```
+
+Weeks run Monday to Sunday in the given time zone (default `UTC`, 12 weeks, oldest first). `averageSecondsToRead` is `null` until a message has been read. `tz` follows the same rules as the admin stats: IANA names only.
+
+### `GET /api/me/activity?limit=<1 to 50>`
+
+```json
+{"items":[{"type":"submission_read","at":"2026-12-08T11:02:13.120Z","submissionId":"019af2..."},
+  {"type":"signed_in","at":"2026-12-08T09:29:51.004Z"},
+  {"type":"submission_sent","at":"2026-12-08T09:30:00.000Z","submissionId":"019af2..."}]}
+```
+
+Newest first, default 20. Types: `submission_sent`, `submission_read` (staff opened the message), `account_created`, `signed_in`, `password_changed`, `session_revoked`, `signed_out_everywhere`. Account events are kept for 365 days.
+
+## Admin user management
+
+### `GET /api/admin/users`
+
+| Parameter | Values | Default |
+|---|---|---|
+| `q` | Text in the email or display name, matched literally | none |
+| `status` | `all`, `active` or `inactive` | `all` |
+| `limit` | 1 to 100 | `25` |
+| `cursor` | The `nextCursor` of the previous page | none |
+
+```json
+{"items":[{"id":"019af2...","email":"ada@example.com","displayName":"Ada Lovelace","role":"user","active":true,
+  "emailVerifiedAt":null,"lastLoginAt":"2026-12-08T09:29:51.004Z","createdAt":"2026-12-08T09:10:11.000Z"}],
+ "nextCursor":null}
+```
+
+Newest accounts first. Password hashes are never returned.
+
+### `GET /api/admin/users/<id>`
+
+`{"item":{...}}` with the same fields plus `submissionCount` and `activeSessions`. Unknown or malformed ids give `404 NOT_FOUND` "User not found".
+
+### `POST /api/admin/users/<id>/deactivate` and `/reactivate`
+
+Body `{}` (anything else is `400`); the usual cross site and JSON rules of the admin API apply. Deactivating sets `active` to false and ends every session of the account in the same transaction, so the person is signed out at once and cannot sign in. Reactivating allows sign in again. Both answer `200` with the account as in `GET /api/admin/users/<id>`, and repeating them is harmless. Each change is logged with the action, the admin's id and the account's id only.
+
 ## Out of scope
 
 There are no update or delete endpoints for submissions, and the public API still has no read access: `/api/submissions/<id>` answers `405` to every method. Reading is only possible for signed in admins, through the admin API above.
@@ -383,6 +592,8 @@ PostgreSQL database `formflow`, table `submissions`:
 | `read_at` | timestamptz(3), nullable | When an admin first opened the message |
 | `read_by` | varchar(64), nullable | Username of that admin. `read_at` and `read_by` are both set or both empty |
 
+`user_id` (uuid, nullable): the account that sent the message, set only from a signed in session. It becomes empty when that account is deleted (ON DELETE SET NULL). Index `submissions_user_id_created_at_id_idx` (`user_id, created_at DESC, id DESC`).
+
 Columns not listed cannot be written. Indexes: `submissions_created_at_id_idx` (`created_at DESC, id DESC`, serves the admin list in both orders) and `submissions_email_created_at_idx` (`email, created_at DESC`).
 
 The admin console uses two more tables:
@@ -391,5 +602,13 @@ The admin console uses two more tables:
 |---|---|---|
 | `admin_users` | `id`, `username` (lowercase, 3 to 64 characters), `password_hash` (scrypt, never returned by any API), `role` (`admin`), `active`, `last_login_at`, `created_at`, `updated_at` | `admin_users_username_key` (unique) |
 | `admin_sessions` | `id`, `token_hash` (SHA-256 of the cookie token), `user_id`, `expires_at`, `last_seen_at`, `created_at` | `admin_sessions_token_hash_key` (unique), foreign key to `admin_users` with ON DELETE CASCADE, indexes on `user_id` and `expires_at` |
+
+User accounts use two more tables:
+
+| Table | Columns | Keys and indexes |
+|---|---|---|
+| `users` | `id`, `email` (lowercase, at most 254), `display_name` (2 to 100, trimmed), `password_hash` (scrypt, never returned), `role` (`user`), `active`, `email_verified_at`, `theme` (`system`, `light` or `dark`), `time_zone` (IANA name shape, at most 64), `last_login_at`, `created_at`, `updated_at` | `users_email_key` (unique), checks `users_theme_check` and `users_time_zone_check` |
+| `user_sessions` | `id`, `token_hash` (SHA-256 of the cookie token), `user_id`, `user_agent_label` (browser and OS family only), `created_at`, `last_seen_at`, `expires_at` | `user_sessions_token_hash_key` (unique), foreign key to `users` with ON DELETE CASCADE, indexes on `user_id` and `expires_at` |
+| `user_events` | `id`, `user_id`, `type` (one of the account event types listed under activity), `created_at`. No other data | Foreign key to `users` with ON DELETE CASCADE, index on (`user_id`, `created_at DESC`, `id DESC`) |
 
 Applied migrations are recorded in `drizzle.__drizzle_migrations`.

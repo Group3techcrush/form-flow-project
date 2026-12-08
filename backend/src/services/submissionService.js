@@ -7,9 +7,9 @@ export function createSubmissionService({ db }) {
     /**
      * Store a submission. `input` must already be validated and normalised by
      * the zod schema: only its three string fields are used, always as query
-     * parameters.
+     * parameters. `userId` is the signed in sender, or null for anonymous messages.
      */
-    async create(input) {
+    async create(input, { userId = null } = {}) {
       const [row] = await db.db
         .insert(submissions)
         .values({
@@ -17,6 +17,7 @@ export function createSubmissionService({ db }) {
           email: input.email,
           message: input.message,
           schemaVersion: SUBMISSION_SCHEMA_VERSION,
+          userId,
         })
         .returning();
       return toPublicSubmission(row);

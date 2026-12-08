@@ -1,27 +1,30 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { jsonResponse } from '../test/fetchMock.js'
-import AdminApp from './AdminApp.jsx'
+import Root from '../Root.jsx'
+import { apiError, callsTo, jsonResponse, mockApi, noContent } from '../test/fetchMock.js'
 
-const USER = { username: 'admin', role: 'admin' }
+const STAFF = { username: 'admin', role: 'admin' }
+const ACCOUNT_ID = '019af1c2-7b3e-7d41-9a6c-3f2e8b7c1d05'
 const ITEM_NEW = {
-  id: '6b122ac3e0db20a6bb6a602d',
+  id: '019af1c2-0000-7000-8000-000000000001',
   name: 'Amina Bello',
   email: 'amina@example.com',
   message: 'Hello FormFlow,\nI would like a product demo next week.',
   createdAt: '2026-12-07T09:52:40.820Z',
   readAt: null,
   readBy: null,
+  userId: ACCOUNT_ID,
 }
 const ITEM_READ = {
-  id: '6b122ac3e0db20a6bb6a6030',
+  id: '019af1c2-0000-7000-8000-000000000002',
   name: 'John Doe',
   email: 'john@example.com',
   message: 'Pricing for a team of twenty?',
   createdAt: '2026-12-05T08:00:00.000Z',
   readAt: '2026-12-05T09:00:00.000Z',
   readBy: 'second',
+  userId: null,
 }
 const STATS = {
   total: 2,
@@ -29,6 +32,8 @@ const STATS = {
   today: 1,
   last7Days: 2,
   last30Days: 2,
+  registeredUsers: 3,
+  averageSecondsToRead: 3600,
   daily: Array.from({ length: 14 }, (_, i) => ({
     date: new Date(Date.UTC(2026, 10, 24 + i)).toISOString().slice(0, 10),
     count: i === 13 ? 1 : 0,
@@ -36,254 +41,429 @@ const STATS = {
   timeZone: 'UTC',
   generatedAt: '2026-12-07T10:00:00.000Z',
 }
-const page = (items, extra = {}) => ({ items, page: 1, pageSize: 25, total: items.length, totalPages: 1, ...extra })
-const UNAUTHORIZED = () => jsonResponse(401, { error: { code: 'UNAUTHORIZED', message: 'Please sign in to continue' } })
-
-/** Fetch mock routed by "METHOD /path" (query string ignored); records every call. */
-function mockApi(routes) {
-  const fn = vi.fn(async (url, init = {}) => {
-    const key = `${init.method ?? 'GET'} ${url.split('?')[0]}`
-    const handler = routes[key] ?? Object.entries(routes).find(([k]) => k.endsWith('*') && key.startsWith(k.slice(0, -1)))?.[1]
-    if (!handler) return jsonResponse(404, { error: { code: 'NOT_FOUND', message: `no mock for ${key}` } })
-    return handler(url, init)
-  })
-  vi.stubGlobal('fetch', fn)
-  return fn
+const ACCOUNT = {
+  id: ACCOUNT_ID,
+  email: 'amina@example.com',
+  displayName: 'Amina Bello',
+  role: 'user',
+  active: true,
+  emailVerifiedAt: null,
+  createdAt: '2026-12-01T10:00:00.000Z',
+  lastLoginAt: '2026-12-07T09:00:00.000Z',
+  submissionCount: 1,
+  activeSessions: 2,
 }
+const page = (items, extra = {}) => ({ items, page: 1, pageSize: 25, total: items.length, totalPages: 1, ...extra })
+const UNAUTHORIZED = () => apiError(401, 'UNAUTHORIZED', 'Please sign in to continue')
+const SESSION = () => jsonResponse(200, { user: STAFF, expiresAt: '2026-12-07T18:00:00.000Z' })
 
-const signedInRoutes = (overrides = {}) => ({
-  'GET /api/admin/session': () => jsonResponse(200, { user: USER, expiresAt: '2026-12-07T18:00:00.000Z' }),
+const signedIn = (overrides = {}) => ({
+  'GET /api/admin/session': SESSION,
+  'DELETE /api/admin/session': noContent,
   'GET /api/admin/stats': () => jsonResponse(200, STATS),
   'GET /api/admin/submissions': () => jsonResponse(200, page([ITEM_NEW, ITEM_READ])),
+  'GET /api/admin/users': () => jsonResponse(200, { items: [ACCOUNT], nextCursor: null }),
+  [`GET /api/admin/users/${ACCOUNT_ID}`]: () => jsonResponse(200, { item: ACCOUNT }),
   ...overrides,
 })
 
-const callsTo = (fn, prefix, method = 'GET') =>
-  fn.mock.calls.filter(([url, init = {}]) => url.startsWith(prefix) && (init.method ?? 'GET') === method)
+function open(path) {
+  window.history.replaceState(null, '', path)
+  return render(<Root />)
+}
+const lastQuery = (fetchFn, key) => callsTo(fetchFn, key).at(-1).query
 
 beforeEach(() => {
-  window.history.replaceState(null, '', '/admin')
+  window.localStorage.clear()
 })
 afterEach(() => {
   vi.unstubAllGlobals()
+  window.history.replaceState(null, '', '/')
 })
 
 describe('admin sign in', () => {
-  it('shows the sign in form when there is no session, then the dashboard after signing in', async () => {
-    const fetchFn = mockApi({
-      ...signedInRoutes(),
-      'GET /api/admin/session': UNAUTHORIZED,
-      'POST /api/admin/session': () => jsonResponse(200, { user: USER, expiresAt: '2026-12-07T18:00:00.000Z' }),
-    })
+  it('shows the staff sign in when there is no session, then the console after signing in', async () => {
     const user = userEvent.setup()
-    render(<AdminApp />)
+    let session = UNAUTHORIZED
+    const fetchFn = mockApi(
+      signedIn({
+        'GET /api/admin/session': () => session(),
+        'POST /api/admin/session': () => {
+          session = SESSION
+          return SESSION()
+        },
+      }),
+    )
+    open('/admin')
+    // The first test also pays for loading the lazy admin chunk.
+    expect(await screen.findByRole('heading', { name: 'Sign in to the admin console' }, { timeout: 3000 })).toBeInTheDocument()
+    expect(screen.getByText('Admin')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByLabelText(/^Username/)).toHaveFocus())
 
-    const username = await screen.findByLabelText('Username')
-    expect(screen.getByRole('heading', { name: 'Sign in to view messages' })).toBeInTheDocument()
-    expect(username).toHaveFocus()
-    expect(document.title).toBe('FormFlow Admin')
-
-    await user.type(username, 'admin')
-    await user.type(screen.getByLabelText('Password'), 'correct horse battery staple')
+    await user.type(screen.getByLabelText(/^Username/), ' admin ')
+    await user.type(screen.getByLabelText(/^Password/), 'secret passphrase')
     await user.click(screen.getByRole('button', { name: 'Sign in' }))
 
-    expect(await screen.findByRole('heading', { name: 'Messages', level: 1 })).toBeInTheDocument()
-    expect(screen.getByText('admin', { selector: 'strong' })).toBeInTheDocument()
-    const [, init] = callsTo(fetchFn, '/api/admin/session', 'POST')[0]
-    expect(JSON.parse(init.body)).toEqual({ username: 'admin', password: 'correct horse battery staple' })
-    expect(init.credentials).toBe('same-origin')
+    expect(await screen.findByRole('heading', { name: 'Overview', level: 1 }, { timeout: 3000 })).toBeInTheDocument()
+    expect(callsTo(fetchFn, 'POST /api/admin/session')[0].body).toEqual({ username: 'admin', password: 'secret passphrase' })
+    expect(screen.getByText('Admin console')).toBeInTheDocument()
+    expect(document.title).toBe('Overview · FormFlow Admin')
   })
 
-  it('explains a wrong password, clears it and keeps the username', async () => {
-    mockApi({
-      'GET /api/admin/session': UNAUTHORIZED,
-      'POST /api/admin/session': () =>
-        jsonResponse(401, { error: { code: 'INVALID_CREDENTIALS', message: 'Incorrect username or password' } }),
-    })
+  it('asks for both fields before sending, and can show the password', async () => {
     const user = userEvent.setup()
-    render(<AdminApp />)
-    await user.type(await screen.findByLabelText('Username'), 'admin')
-    await user.type(screen.getByLabelText('Password'), 'wrong password')
-    await user.click(screen.getByRole('button', { name: 'Sign in' }))
-
-    expect(await screen.findByRole('alert')).toHaveTextContent('Incorrect username or password.')
-    expect(screen.getByLabelText('Password')).toHaveValue('')
-    expect(screen.getByLabelText('Password')).toHaveFocus()
-    expect(screen.getByLabelText('Username')).toHaveValue('admin')
-  })
-
-  it('asks for both fields before sending anything, and can show the password', async () => {
     const fetchFn = mockApi({ 'GET /api/admin/session': UNAUTHORIZED })
-    const user = userEvent.setup()
-    render(<AdminApp />)
+    open('/admin')
     await user.click(await screen.findByRole('button', { name: 'Sign in' }))
     expect(screen.getByRole('alert')).toHaveTextContent('Enter your username and password.')
-    expect(callsTo(fetchFn, '/api/admin/session', 'POST')).toHaveLength(0)
+    expect(screen.getByLabelText(/^Username/)).toHaveFocus()
+    expect(callsTo(fetchFn, 'POST /api/admin/session')).toHaveLength(0)
 
-    const password = screen.getByLabelText('Password')
+    const password = screen.getByLabelText(/^Password/)
+    const toggle = screen.getByRole('button', { name: 'Show' })
     expect(password).toHaveAttribute('type', 'password')
-    await user.click(screen.getByRole('button', { name: 'Show' }))
+    await user.click(toggle)
     expect(password).toHaveAttribute('type', 'text')
+    expect(screen.getByRole('button', { name: 'Hide' })).toHaveAttribute('aria-pressed', 'true')
   })
 
-  it('reports rate limiting in plain language', async () => {
-    mockApi({
-      'GET /api/admin/session': UNAUTHORIZED,
-      'POST /api/admin/session': () => jsonResponse(429, { error: { code: 'RATE_LIMITED', message: 'x' } }),
-    })
+  it.each([
+    ['INVALID_CREDENTIALS', 401, 'Incorrect username or password.'],
+    ['RATE_LIMITED', 429, 'Too many attempts. Please wait a few minutes and try again.'],
+  ])('explains %s in plain language, clears the password and keeps the username', async (code, status, text) => {
     const user = userEvent.setup()
-    render(<AdminApp />)
-    await user.type(await screen.findByLabelText('Username'), 'admin')
-    await user.type(screen.getByLabelText('Password'), 'whatever pw')
+    mockApi({ 'GET /api/admin/session': UNAUTHORIZED, 'POST /api/admin/session': () => apiError(status, code) })
+    open('/admin')
+    await user.type(await screen.findByLabelText(/^Username/), 'admin')
+    await user.type(screen.getByLabelText(/^Password/), 'wrong')
     await user.click(screen.getByRole('button', { name: 'Sign in' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('Too many sign in attempts')
+    expect(await screen.findByRole('alert')).toHaveTextContent(text)
+    expect(screen.getByLabelText(/^Password/)).toHaveValue('')
+    expect(screen.getByLabelText(/^Password/)).toHaveFocus()
+    expect(screen.getByLabelText(/^Username/)).toHaveValue('admin')
+  })
+
+  it('a user session does not open the admin console', async () => {
+    // Separate realms: only the staff session endpoint decides.
+    mockApi({ 'GET /api/admin/session': UNAUTHORIZED, 'GET /api/auth/me': () => jsonResponse(200, { user: { id: 'u' } }) })
+    open('/admin/users')
+    expect(await screen.findByRole('heading', { name: 'Sign in to the admin console' })).toBeInTheDocument()
+  })
+
+  it('signs out and says so', async () => {
+    const user = userEvent.setup()
+    const fetchFn = mockApi(signedIn())
+    open('/admin')
+    await user.click(await screen.findByRole('button', { name: 'Sign out' }))
+    expect(await screen.findByText('You have signed out.')).toBeInTheDocument()
+    expect(callsTo(fetchFn, 'DELETE /api/admin/session')).toHaveLength(1)
   })
 })
 
-describe('admin dashboard', () => {
-  it('shows the summary, the chart and each message with sender, time, delivery and status', async () => {
-    mockApi(signedInRoutes())
-    render(<AdminApp />)
+describe('admin overview', () => {
+  it('shows the five key numbers, the trend, the latest unread messages and quick filters', async () => {
+    const fetchFn = mockApi(signedIn({ 'GET /api/admin/submissions': () => jsonResponse(200, page([ITEM_NEW])) }))
+    open('/admin')
+    const numbers = await screen.findByRole('region', { name: 'Key numbers' })
+    const value = (label) => within(numbers).getByText(label).nextSibling
+    expect(value('New today')).toHaveTextContent('1')
+    expect(value('Unread')).toHaveTextContent('1')
+    expect(value('Total messages')).toHaveTextContent('2')
+    expect(value('Registered users')).toHaveTextContent('3')
+    expect(value('Average time until read')).toHaveTextContent('1 h')
+    expect(screen.getByRole('img', { name: /1 message in total across 14 periods/ })).toBeInTheDocument()
+    expect(screen.getByText('Amina Bello')).toBeInTheDocument()
+    expect(lastQuery(fetchFn, 'GET /api/admin/submissions').get('status')).toBe('new')
 
-    const table = await screen.findByRole('table', { name: /Messages, newest first/ })
-    const rows = within(table).getAllByRole('row').slice(1)
-    expect(rows).toHaveLength(2)
-    expect(within(rows[0]).getByRole('button', { name: /Amina Bello amina@example.com/ })).toBeInTheDocument()
-    expect(within(rows[0]).getByText('Delivered')).toBeInTheDocument()
-    expect(within(rows[0]).getByText('New')).toBeInTheDocument()
-    expect(rows[0].querySelector('time')).toHaveAttribute('dateTime', ITEM_NEW.createdAt)
-    expect(within(rows[1]).getByText('Opened')).toBeInTheDocument()
-
-    const summary = screen.getByRole('region', { name: 'Summary' })
-    expect(within(summary).getByText('Total messages').nextSibling).toHaveTextContent('2')
-    expect(within(summary).getByText('New').nextSibling).toHaveTextContent('1')
-    expect(screen.getByText('Showing 1 to 2 of 2 messages')).toBeInTheDocument()
-    expect(screen.getByRole('img', { name: /1 messages in the last 14 days/ })).toBeInTheDocument()
+    const quick = screen.getByRole('navigation', { name: 'Quick filters' })
+    expect(within(quick).getByRole('link', { name: 'Unread messages' })).toHaveAttribute('href', '/admin/submissions?status=new')
+    expect(within(quick).getByRole('link', { name: 'From registered users' })).toHaveAttribute('href', '/admin/submissions?sender=registered')
+    expect(within(quick).getByRole('link', { name: 'From anonymous visitors' })).toHaveAttribute('href', '/admin/submissions?sender=anonymous')
   })
 
-  it('opens a message, records it as opened, and returns focus when closed', async () => {
+  it('opens an unread message in place and records it as opened', async () => {
+    const user = userEvent.setup()
     const fetchFn = mockApi(
-      signedInRoutes({
-        'POST /api/admin/submissions/*': () =>
-          jsonResponse(200, { item: { ...ITEM_NEW, readAt: '2026-12-07T10:05:00.000Z', readBy: 'admin' } }),
+      signedIn({
+        'GET /api/admin/submissions': () => jsonResponse(200, page([ITEM_NEW])),
+        [`POST /api/admin/submissions/${ITEM_NEW.id}/read`]: () => jsonResponse(200, { item: { ...ITEM_NEW, readAt: '2026-12-07T10:00:00.000Z', readBy: 'admin' } }),
       }),
     )
+    open('/admin')
+    await screen.findByText('Amina Bello')
+    await user.click(screen.getByRole('button', { name: /^Open\s*the message from Amina Bello$/ }))
+    expect(await screen.findByText(/First opened by admin/)).toBeInTheDocument()
+    expect(callsTo(fetchFn, `POST /api/admin/submissions/${ITEM_NEW.id}/read`)).toHaveLength(1)
+  })
+
+  it('celebrates an empty unread list', async () => {
+    mockApi(signedIn({ 'GET /api/admin/submissions': () => jsonResponse(200, page([])) }))
+    open('/admin')
+    expect(await screen.findByRole('heading', { name: 'Everything has been read' })).toBeInTheDocument()
+  })
+})
+
+describe('admin messages', () => {
+  it('lists each message with sender type, time, delivery and status', async () => {
+    mockApi(signedIn())
+    open('/admin/submissions')
+    const table = await screen.findByRole('table')
+    const rows = within(table).getAllByRole('row').slice(1)
+    expect(rows).toHaveLength(2)
+    expect(within(rows[0]).getByText('Registered')).toBeInTheDocument()
+    expect(within(rows[0]).getByText('New')).toBeInTheDocument()
+    expect(within(rows[1]).getByText('Anonymous')).toBeInTheDocument()
+    expect(within(rows[1]).getByText('Opened')).toBeInTheDocument()
+    expect(within(rows[1]).getByText('Delivered')).toBeInTheDocument()
+    expect(screen.getByText('Showing 1 to 2 of 2 messages')).toBeInTheDocument()
+  })
+
+  it('opens a message, records it as opened, links the account, and returns focus when closed', async () => {
     const user = userEvent.setup()
-    render(<AdminApp />)
+    const fetchFn = mockApi(
+      signedIn({
+        [`POST /api/admin/submissions/${ITEM_NEW.id}/read`]: () => jsonResponse(200, { item: { ...ITEM_NEW, readAt: '2026-12-07T10:00:00.000Z', readBy: 'admin' } }),
+      }),
+    )
+    open('/admin/submissions')
     const sender = await screen.findByRole('button', { name: /Amina Bello/ })
     await user.click(sender)
-
     const dialog = screen.getByRole('dialog', { name: 'Amina Bello' })
-    expect(within(dialog).getByText(/I would like a product demo next week\./)).toBeInTheDocument()
-    expect(within(dialog).getByText(ITEM_NEW.id)).toBeInTheDocument()
-    expect(within(dialog).getByText('Delivered')).toBeInTheDocument()
-    expect(within(dialog).getByText(/UTC: 2026-12-07 09:52:40Z/)).toBeInTheDocument()
-    await waitFor(() => expect(within(dialog).getByText(/First opened by admin/)).toBeInTheDocument())
-
-    const reply = within(dialog).getByRole('link', { name: 'Reply by email' })
-    expect(reply).toHaveAttribute('href', 'mailto:amina%40example.com?subject=Re%3A%20Your%20message%20to%20FormFlow')
-
-    expect(callsTo(fetchFn, `/api/admin/submissions/${ITEM_NEW.id}/read`, 'POST')).toHaveLength(1)
-    const summary = screen.getByRole('region', { name: 'Summary' })
-    expect(within(summary).getByText('New').nextSibling).toHaveTextContent('0')
+    expect(within(dialog).getByText(/I would like a product demo/)).toBeInTheDocument()
+    expect(await within(dialog).findByText(/First opened by admin/)).toBeInTheDocument()
+    expect(within(dialog).getByRole('link', { name: 'View account' })).toHaveAttribute('href', `/admin/users/${ACCOUNT_ID}`)
+    expect(within(dialog).getByRole('link', { name: 'Reply by email' }).getAttribute('href')).toMatch(/^mailto:amina%40example\.com\?subject=/)
+    expect(callsTo(fetchFn, `POST /api/admin/submissions/${ITEM_NEW.id}/read`)).toHaveLength(1)
+    const row = sender.closest('tr')
+    expect(within(row).getByText('Opened')).toBeInTheDocument()
 
     await user.keyboard('{Escape}')
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(dialog).not.toBeInTheDocument()
     expect(sender).toHaveFocus()
-    expect(within(sender.closest('tr')).getByText('Opened')).toBeInTheDocument()
   })
 
   it('does not record an already opened message again', async () => {
-    const fetchFn = mockApi(signedInRoutes())
     const user = userEvent.setup()
-    render(<AdminApp />)
+    const fetchFn = mockApi(signedIn())
+    open('/admin/submissions')
     await user.click(await screen.findByRole('button', { name: /John Doe/ }))
     expect(screen.getByRole('dialog')).toHaveTextContent('First opened by second')
-    expect(callsTo(fetchFn, '/api/admin/submissions/', 'POST')).toHaveLength(0)
+    expect(fetchFn.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false)
   })
 
-  it('searches after a short pause and filters by status, starting again at page 1', async () => {
-    const fetchFn = mockApi(signedInRoutes())
+  it('searches after a pause, filters by status and sender, and starts again at page 1', async () => {
     const user = userEvent.setup()
-    render(<AdminApp />)
-    await screen.findByRole('table', { name: /Messages, / })
+    const fetchFn = mockApi(signedIn())
+    open('/admin/submissions?page=2')
+    await screen.findByRole('table')
+    expect(lastQuery(fetchFn, 'GET /api/admin/submissions').get('page')).toBe('2')
 
-    await user.type(screen.getByRole('searchbox', { name: 'Search' }), 'amina')
-    await waitFor(() => expect(callsTo(fetchFn, '/api/admin/submissions?q=amina')).toHaveLength(1))
-    expect(window.location.search).toBe('?q=amina')
+    await user.type(screen.getByLabelText('Search'), 'demo')
+    await waitFor(() => expect(lastQuery(fetchFn, 'GET /api/admin/submissions').get('q')).toBe('demo'))
+    expect(lastQuery(fetchFn, 'GET /api/admin/submissions').get('page')).toBe('1')
 
     await user.selectOptions(screen.getByLabelText('Status'), 'new')
-    await waitFor(() =>
-      expect(callsTo(fetchFn, '/api/admin/submissions?q=amina&status=new&page=1&pageSize=25')).toHaveLength(1),
-    )
-    expect(screen.getByRole('link', { name: 'Export CSV' })).toHaveAttribute(
-      'href',
-      '/api/admin/submissions/export?q=amina&status=new',
-    )
-
-    await user.click(screen.getByRole('button', { name: 'Clear filters' }))
-    expect(screen.getByRole('searchbox', { name: 'Search' })).toHaveValue('')
-    await waitFor(() => expect(window.location.search).toBe(''))
+    await user.selectOptions(screen.getByLabelText('Sender'), 'registered')
+    await waitFor(() => expect(lastQuery(fetchFn, 'GET /api/admin/submissions').get('sender')).toBe('registered'))
+    expect(lastQuery(fetchFn, 'GET /api/admin/submissions').get('status')).toBe('new')
+    expect(window.location.search).toBe('?q=demo&status=new&sender=registered')
+    expect(screen.getByRole('link', { name: 'Export CSV' })).toHaveAttribute('href', '/api/admin/submissions/export?q=demo&status=new&sender=registered')
   })
 
-  it('restores filters from the address bar', async () => {
-    window.history.replaceState(null, '', '/admin?status=read&sort=oldest&page=2&pageSize=10')
-    const fetchFn = mockApi(signedInRoutes())
-    render(<AdminApp />)
-    await screen.findByRole('table', { name: /Messages, / })
-    expect(callsTo(fetchFn, '/api/admin/submissions?status=read&sort=oldest&page=2&pageSize=10')).toHaveLength(1)
-    expect(screen.getByLabelText('Order')).toHaveValue('oldest')
-  })
-
-  it('shows friendly empty states', async () => {
-    mockApi(signedInRoutes({ 'GET /api/admin/submissions': () => jsonResponse(200, page([])) }))
-    render(<AdminApp />)
-    expect(await screen.findByText('No messages yet.')).toBeInTheDocument()
-  })
-
-  it('pages through results', async () => {
-    const fetchFn = mockApi(
-      signedInRoutes({ 'GET /api/admin/submissions': () => jsonResponse(200, page([ITEM_NEW], { total: 30, totalPages: 2 })) }),
-    )
+  it('restores filters from the address bar, including one account', async () => {
     const user = userEvent.setup()
-    render(<AdminApp />)
-    await screen.findByText('Page 1 of 2')
+    const fetchFn = mockApi(signedIn())
+    open(`/admin/submissions?status=read&sort=oldest&userId=${ACCOUNT_ID}`)
+    await screen.findByRole('table')
+    const query = lastQuery(fetchFn, 'GET /api/admin/submissions')
+    expect(query.get('status')).toBe('read')
+    expect(query.get('sort')).toBe('oldest')
+    expect(query.get('userId')).toBe(ACCOUNT_ID)
+    expect(screen.getByLabelText('Status')).toHaveValue('read')
+    expect(screen.getByText(/Showing messages from one account/)).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Show everyone' }))
+    await waitFor(() => expect(lastQuery(fetchFn, 'GET /api/admin/submissions').has('userId')).toBe(false))
+  })
+
+  it('ignores filter values it does not know', async () => {
+    const fetchFn = mockApi(signedIn())
+    open('/admin/submissions?status=bogus&sender=x&userId=not-an-id&pageSize=7&from=yesterday')
+    await screen.findByRole('table')
+    expect(lastQuery(fetchFn, 'GET /api/admin/submissions').toString()).toBe('page=1&pageSize=25')
+  })
+
+  it('marks the selected new messages as opened in one request', async () => {
+    const user = userEvent.setup()
+    let list = page([ITEM_NEW, ITEM_READ])
+    const fetchFn = mockApi(
+      signedIn({
+        'GET /api/admin/submissions': () => jsonResponse(200, list),
+        'POST /api/admin/submissions/read': () => {
+          list = page([{ ...ITEM_NEW, readAt: '2026-12-07T10:00:00.000Z', readBy: 'admin' }, ITEM_READ])
+          return jsonResponse(200, { updated: 1 })
+        },
+      }),
+    )
+    open('/admin/submissions')
+    await screen.findByRole('table')
+    // Only messages that are still new can be selected.
+    expect(screen.getAllByRole('checkbox')).toHaveLength(2)
+    await user.click(screen.getByRole('checkbox', { name: 'Select every new message on this page' }))
+    const bar = screen.getByRole('region', { name: 'Selected messages' })
+    expect(bar).toHaveTextContent('1 selected')
+    await user.click(within(bar).getByRole('button', { name: 'Mark as opened' }))
+
+    expect(await screen.findByText('1 message marked as opened')).toBeInTheDocument()
+    expect(callsTo(fetchFn, 'POST /api/admin/submissions/read')[0].body).toEqual({ ids: [ITEM_NEW.id] })
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Selected messages' })).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByText('New')).not.toBeInTheDocument())
+  })
+
+  it('pages through results and changes the page size', async () => {
+    const user = userEvent.setup()
+    const fetchFn = mockApi(
+      signedIn({
+        'GET /api/admin/submissions': (url) => {
+          const p = Number(new URLSearchParams(url.split('?')[1]).get('page') ?? 1)
+          return jsonResponse(200, page([ITEM_READ], { page: p, total: 60, totalPages: 3 }))
+        },
+      }),
+    )
+    open('/admin/submissions')
+    expect(await screen.findByText('Page 1 of 3')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Previous' })).toBeDisabled()
     await user.click(screen.getByRole('button', { name: 'Next' }))
-    await waitFor(() => expect(callsTo(fetchFn, '/api/admin/submissions?page=2&pageSize=25')).toHaveLength(1))
+    expect(await screen.findByText('Page 2 of 3')).toBeInTheDocument()
+    expect(window.location.search).toBe('?page=2')
+    await user.selectOptions(screen.getByLabelText('Per page'), '50')
+    await waitFor(() => expect(lastQuery(fetchFn, 'GET /api/admin/submissions').get('pageSize')).toBe('50'))
+    expect(lastQuery(fetchFn, 'GET /api/admin/submissions').get('page')).toBe('1')
+  })
+
+  it('shows friendly empty states, different when filters hide everything', async () => {
+    const user = userEvent.setup()
+    mockApi(signedIn({ 'GET /api/admin/submissions': () => jsonResponse(200, page([])) }))
+    open('/admin/submissions')
+    expect(await screen.findByRole('heading', { name: 'No messages yet' })).toBeInTheDocument()
+    await user.selectOptions(screen.getByLabelText('Status'), 'new')
+    expect(await screen.findByRole('heading', { name: 'No messages match these filters' })).toBeInTheDocument()
   })
 
   it('shows an error with a retry when the list cannot load', async () => {
-    let fail = true
-    mockApi(
-      signedInRoutes({
-        'GET /api/admin/submissions': () =>
-          fail
-            ? jsonResponse(503, { error: { code: 'SERVICE_UNAVAILABLE', message: 'x' } })
-            : jsonResponse(200, page([ITEM_NEW])),
-      }),
-    )
     const user = userEvent.setup()
-    render(<AdminApp />)
-    expect(await screen.findByRole('alert')).toHaveTextContent('temporarily unavailable')
+    let fail = true
+    mockApi(signedIn({ 'GET /api/admin/submissions': () => (fail ? apiError(503, 'SERVICE_UNAVAILABLE') : jsonResponse(200, page([ITEM_READ]))) }))
+    open('/admin/submissions')
+    expect(await screen.findByText('FormFlow is temporarily unavailable')).toBeInTheDocument()
     fail = false
     await user.click(screen.getByRole('button', { name: 'Try again' }))
-    expect(await screen.findByRole('button', { name: /Amina Bello/ })).toBeInTheDocument()
+    expect(await screen.findByRole('table')).toBeInTheDocument()
   })
 
   it('returns to sign in when the session expires', async () => {
-    mockApi(signedInRoutes({ 'GET /api/admin/submissions': UNAUTHORIZED }))
-    render(<AdminApp />)
+    mockApi(signedIn({ 'GET /api/admin/submissions': UNAUTHORIZED }))
+    open('/admin/submissions')
     expect(await screen.findByText('Your session has ended. Please sign in again.')).toBeInTheDocument()
-    expect(screen.getByLabelText('Username')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Sign in to the admin console' })).toBeInTheDocument()
+  })
+})
+
+describe('admin users', () => {
+  it('lists accounts with status and links to each one; searches and filters', async () => {
+    const user = userEvent.setup()
+    const fetchFn = mockApi(signedIn())
+    open('/admin/users')
+    const table = await screen.findByRole('table')
+    const row = within(table).getAllByRole('row')[1]
+    expect(within(row).getByRole('link', { name: 'Amina Bello' })).toHaveAttribute('href', `/admin/users/${ACCOUNT_ID}`)
+    expect(within(row).getByText('amina@example.com')).toBeInTheDocument()
+    expect(within(row).getByText('Active')).toBeInTheDocument()
+
+    await user.type(screen.getByLabelText('Search'), 'amina')
+    await waitFor(() => expect(lastQuery(fetchFn, 'GET /api/admin/users').get('q')).toBe('amina'))
+    await user.selectOptions(screen.getByLabelText('Status'), 'inactive')
+    await waitFor(() => expect(lastQuery(fetchFn, 'GET /api/admin/users').get('status')).toBe('inactive'))
   })
 
-  it('signs out', async () => {
-    const fetchFn = mockApi(signedInRoutes({ 'DELETE /api/admin/session': () => new Response(null, { status: 204 }) }))
+  it('pages with keyset cursors', async () => {
     const user = userEvent.setup()
-    render(<AdminApp />)
-    await user.click(await screen.findByRole('button', { name: 'Sign out' }))
-    expect(await screen.findByText('You have signed out.')).toBeInTheDocument()
-    expect(callsTo(fetchFn, '/api/admin/session', 'DELETE')).toHaveLength(1)
+    const fetchFn = mockApi(
+      signedIn({
+        'GET /api/admin/users': (url) =>
+          jsonResponse(200, url.includes('cursor=next1') ? { items: [{ ...ACCOUNT, id: 'x2', displayName: 'Bola' }], nextCursor: null } : { items: [ACCOUNT], nextCursor: 'next1' }),
+      }),
+    )
+    open('/admin/users')
+    await user.click(await screen.findByRole('button', { name: 'Next' }))
+    expect(await screen.findByRole('link', { name: 'Bola' })).toBeInTheDocument()
+    expect(lastQuery(fetchFn, 'GET /api/admin/users').get('cursor')).toBe('next1')
+  })
+
+  it('says when no account matches', async () => {
+    mockApi(signedIn({ 'GET /api/admin/users': () => jsonResponse(200, { items: [], nextCursor: null }) }))
+    open('/admin/users')
+    expect(await screen.findByRole('heading', { name: 'No accounts yet' })).toBeInTheDocument()
+  })
+})
+
+describe('admin user detail', () => {
+  it('shows the account and its message history', async () => {
+    const fetchFn = mockApi(signedIn({ 'GET /api/admin/submissions': () => jsonResponse(200, page([ITEM_NEW])) }))
+    open(`/admin/users/${ACCOUNT_ID}`)
+    expect(await screen.findByRole('heading', { name: 'Amina Bello' })).toBeInTheDocument()
+    expect(screen.getByText('Messages sent').nextSibling).toHaveTextContent('1')
+    expect(screen.getByText('Signed in sessions').nextSibling).toHaveTextContent('2')
+    expect(await screen.findByText(/I would like a product demo/)).toBeInTheDocument()
+    expect(lastQuery(fetchFn, 'GET /api/admin/submissions').get('userId')).toBe(ACCOUNT_ID)
+    expect(screen.getByRole('link', { name: 'Open in messages' })).toHaveAttribute('href', `/admin/submissions?userId=${ACCOUNT_ID}`)
+    expect(screen.getByRole('navigation', { name: 'Breadcrumb' })).toHaveTextContent('AdminUsersUser')
+  })
+
+  it('deactivates only after confirmation, and can reactivate', async () => {
+    const user = userEvent.setup()
+    const fetchFn = mockApi(
+      signedIn({
+        'GET /api/admin/submissions': () => jsonResponse(200, page([])),
+        [`POST /api/admin/users/${ACCOUNT_ID}/deactivate`]: () => jsonResponse(200, { item: { ...ACCOUNT, active: false, activeSessions: 0 } }),
+        [`POST /api/admin/users/${ACCOUNT_ID}/reactivate`]: () => jsonResponse(200, { item: ACCOUNT }),
+      }),
+    )
+    open(`/admin/users/${ACCOUNT_ID}`)
+    const trigger = await screen.findByRole('button', { name: 'Deactivate account' })
+
+    await user.click(trigger)
+    const dialog = screen.getByRole('dialog', { name: 'Deactivate Amina Bello?' })
+    expect(dialog).toHaveTextContent('signed out on every device')
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    expect(trigger).toHaveFocus()
+    expect(callsTo(fetchFn, `POST /api/admin/users/${ACCOUNT_ID}/deactivate`)).toHaveLength(0)
+
+    await user.click(trigger)
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Deactivate' }))
+    expect(await screen.findByText('Amina Bello was deactivated and signed out everywhere')).toBeInTheDocument()
+    expect(screen.getByText('Deactivated')).toBeInTheDocument()
+    expect(callsTo(fetchFn, `POST /api/admin/users/${ACCOUNT_ID}/deactivate`)).toHaveLength(1)
+
+    await user.click(screen.getByRole('button', { name: 'Reactivate account' }))
+    await user.click(within(screen.getByRole('dialog', { name: 'Reactivate Amina Bello?' })).getByRole('button', { name: 'Reactivate' }))
+    expect(await screen.findByText('Amina Bello can sign in again')).toBeInTheDocument()
+    expect(screen.getByText('Active')).toBeInTheDocument()
+  })
+
+  it('keeps the dialog open with the reason when the change fails', async () => {
+    const user = userEvent.setup()
+    mockApi(signedIn({ 'GET /api/admin/submissions': () => jsonResponse(200, page([])), [`POST /api/admin/users/${ACCOUNT_ID}/deactivate`]: () => apiError(503, 'SERVICE_UNAVAILABLE') }))
+    open(`/admin/users/${ACCOUNT_ID}`)
+    await user.click(await screen.findByRole('button', { name: 'Deactivate account' }))
+    const dialog = screen.getByRole('dialog')
+    await user.click(within(dialog).getByRole('button', { name: 'Deactivate' }))
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('The service is temporarily unavailable')
+  })
+
+  it('says so when the account does not exist', async () => {
+    mockApi(signedIn({ 'GET /api/admin/users/*': () => apiError(404, 'NOT_FOUND'), 'GET /api/admin/submissions': () => jsonResponse(200, page([])) }))
+    open('/admin/users/019af1c2-0000-7000-8000-00000000dead')
+    expect(await screen.findByRole('heading', { name: 'This account does not exist' })).toBeInTheDocument()
   })
 })

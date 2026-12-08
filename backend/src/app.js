@@ -2,7 +2,13 @@ import express from 'express';
 import { pinoHttp } from 'pino-http';
 import { errorHandler } from './middleware/errorHandler.js';
 import { notFound } from './middleware/notFound.js';
-import { createLoginLimiter, createSubmissionLimiter } from './middleware/rateLimit.js';
+import {
+  createLoginLimiter,
+  createPasswordChangeLimiter,
+  createRegisterLimiter,
+  createSubmissionLimiter,
+  createUserLoginLimiter,
+} from './middleware/rateLimit.js';
 import { requestId } from './middleware/requestId.js';
 import { devCors, securityHeaders } from './middleware/security.js';
 import { createApiRouter } from './routes/index.js';
@@ -51,7 +57,21 @@ export function createApp({ config, logger, db }) {
 
   const submissionLimiter = createSubmissionLimiter(config.rateLimit);
   const loginLimiter = createLoginLimiter(config.admin.loginRateLimit);
-  app.use('/api', createApiRouter({ config, db, submissionLimiter, loginLimiter }));
+  const userLoginLimiter = createUserLoginLimiter(config.auth.loginRateLimit);
+  const registerLimiter = createRegisterLimiter(config.auth.registerRateLimit);
+  const passwordChangeLimiter = createPasswordChangeLimiter(config.auth.passwordChangeRateLimit);
+  app.use(
+    '/api',
+    createApiRouter({
+      config,
+      db,
+      submissionLimiter,
+      loginLimiter,
+      userLoginLimiter,
+      registerLimiter,
+      passwordChangeLimiter,
+    }),
+  );
 
   app.use(notFound);
   app.use(errorHandler);

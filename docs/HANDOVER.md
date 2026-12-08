@@ -30,10 +30,19 @@ Combined handover for work package 1 (frontend, Group 1) and work package 2 (bac
 ### Admin console (added 2026-12-07)
 
 1. Staff console at `/admin` with sign in. Accounts are created on the server only (`docker compose exec backend node src/admin.js create <username>`); there is no public sign up.
-2. For every message: who sent it (name and email), the exact date and time it arrived (in the viewer's time zone, with UTC), delivery status, and whether it has been opened, by whom and when.
-3. Summary tiles (total, new, today, last 7 days), messages per day for 14 days, search, status and date filters kept in the address bar, paging, CSV export, automatic refresh every minute.
-4. Security: scrypt passwords, server side sessions in `HttpOnly`, `SameSite=Strict` cookies (only a hash is stored), rate limited sign in, one answer for every failed sign in, cross site requests refused, no caching or search indexing of admin pages, read only access (no update or delete).
-5. Works on phones: the table becomes cards and the message panel fills the screen.
+2. For every message: who sent it (name and email, registered user or anonymous visitor), the exact date and time it arrived (in the viewer's time zone, with UTC), delivery status, and whether it has been opened, by whom and when.
+3. Overview (rebuilt 2026-12-08 on the shared design system): new today, unread, total, registered users and average time until read; a 14 day trend; the latest unread messages; quick filters.
+4. Messages: search, status, sender (registered or anonymous), account and date filters kept in the address bar, paging, CSV export (keyset batches, 10,000 row cap), automatic refresh every minute, and bulk "Mark as opened".
+5. Users: list and search end user accounts, open one with its counts and message history, deactivate (signs out everywhere) or reactivate behind a confirmation.
+6. Security: scrypt passwords, server side sessions in `HttpOnly`, `SameSite=Strict` cookies (only a hash is stored), rate limited sign in, one answer for every failed sign in, cross site requests refused, no caching or search indexing of admin pages, no update or delete of messages.
+7. Works on phones down to 320 px: tables become cards and the message panel fills the screen. Follows the light or dark theme; the violet accent and "Admin console" badge set it apart from the user dashboard.
+
+### User accounts and dashboards (added 2026-12-08)
+
+1. Optional accounts: `/register` and `/login`; the public contact form still works without an account and shows a light prompt to sign in.
+2. Each person's own dashboard at `/dashboard`: overview (messages sent, unread by staff, read, average time until read, a weekly chart, the latest five), "My messages" (search, filters, keyset paging, detail with the time in their own time zone, delivery and read status with time), "New message" (prefilled, confirmation linked to the message) and "Activity".
+3. Account settings at `/account`: display name, theme, time zone, change password, sessions with "sign out this session" and "sign out everywhere", and delete account behind a password confirmation.
+4. Privacy and safety: a person only ever sees their own messages (another account's id answers 404), users never see which staff member read a message, older anonymous messages are never linked by email, and logs carry ids and field names only. Design in [adr/0003-multi-user-accounts.md](adr/0003-multi-user-accounts.md).
 
 ### Backend and database (work package 2)
 
@@ -61,7 +70,7 @@ Field rules: `name` 2 to 100 (whitespace collapsed), `email` valid and at most 2
 
 ## 3. Data model and migrations
 
-1. Database `formflow`, table `submissions`: `id` (UUID version 7), `name`, `email`, `message`, `schema_version` (1), `created_at`, `updated_at`, and the nullable `read_at` and `read_by`. Tables `admin_users` and `admin_sessions` hold staff accounts and sessions (sessions are deleted with their account; expired ones are cleaned up at sign in). Indexes on `(created_at DESC, id DESC)` and `(email, created_at DESC)`. Full column list: [API.md](API.md#stored-data).
+1. Database `formflow`, table `submissions`: `id` (UUID version 7), `name`, `email`, `message`, `schema_version` (1), `created_at`, `updated_at`, and the nullable `read_at` and `read_by`. Tables `admin_users` and `admin_sessions` hold staff accounts and sessions (sessions are deleted with their account; expired ones are cleaned up at sign in). Tables `users`, `user_sessions` and `user_events` hold end user accounts (with `theme` and `time_zone` preferences), their sessions and account events; `submissions.user_id` links a message sent while signed in (set to empty when the account is deleted). Migrations `0001` to `0003` add them. Indexes on `(created_at DESC, id DESC)` and `(email, created_at DESC)`. Full column list: [API.md](API.md#stored-data).
 2. Enforced twice, independently: zod in the API and CHECK constraints in PostgreSQL. Tables are defined with Drizzle ORM in `backend/src/models/`.
 3. Migrations: SQL files in `backend/migrations/` written by drizzle-kit, applied by `npm run migrate` or the `migrate` Compose service, recorded in `drizzle.__drizzle_migrations`. Safe on every deploy (advisory lock, one transaction, edited files refused). Append only, backward compatible changes only (see [RUNBOOK.md](RUNBOOK.md#migrations)).
 4. Roles: the superuser (bootstrap and maintenance only), `formflow_app` (rows only, used by the API), `formflow_migrate` (owns the tables, used only by migrations). Created by `postgres/init/01-create-roles.sh` on first start.
@@ -86,13 +95,16 @@ Root `.env` (Compose), names and purpose only; values are in `.env.example` as p
 | `SESSION_TTL_HOURS` | How long an admin sign in lasts (default 8) |
 | `SESSION_COOKIE_SECURE` | `auto` (Secure cookie over HTTPS), `true` or `false` |
 | `LOGIN_RATE_LIMIT_MAX` | Failed admin sign ins allowed per IP every 15 minutes (default 10) |
+| `USER_SESSION_TTL_HOURS` | How long a user sign in lasts (default 24) |
+| `USER_LOGIN_RATE_LIMIT_MAX`, `REGISTER_RATE_LIMIT_MAX`, `PASSWORD_CHANGE_RATE_LIMIT_MAX` | Per IP limits every 15 minutes for user sign in, registration and password change (default 5 each) |
+| `EMAIL_VERIFICATION_ENABLED` | Stays `false` until a mail service exists (D-42) |
 | `APP_VERSION`, `GIT_SHA`, `BUILD_TIME` | Release metadata baked into images at build time |
 
 Backend specific variables: [../backend/README.md](../backend/README.md#configuration). Frontend: [../frontend/README.md](../frontend/README.md#environment-variables).
 
 ## 5. Test evidence
 
-Full report: [TEST_REPORT.md](TEST_REPORT.md). In short: backend 194 tests (97.89% line coverage) against a real PostgreSQL; frontend 64 tests; lint and `npm audit` clean on both tiers; every end to end check from the brief passes, including persistence across restarts, a fast 503 while the database is down, automatic recovery, and a clean clone bring up.
+Full report: [TEST_REPORT.md](TEST_REPORT.md). In short: backend 262 tests (98.05% line coverage) against a real PostgreSQL; frontend 286 tests (91.59% line coverage, axe checks on every screen); lint and `npm audit` clean on both tiers; every end to end check from the brief passes, including persistence across restarts, a fast 503 while the database is down, automatic recovery, and a clean clone bring up.
 
 ## 6. Evidence checklist (screenshots to capture)
 
@@ -144,6 +156,11 @@ Capture these on the demo machine (or the VM) with the stack running. Where a co
 8. Admin accounts can be disabled but not deleted from the command line (a disabled account cannot sign in and has no sessions). There is a single `admin` role.
 9. The admin console was checked in Chrome on Linux at desktop width and at 390 px in headless Chrome. It has not been tried on a real phone, in Safari or Firefox, or with a screen reader.
 10. The old MongoDB volume `formflow_mongo_data` is still on the development machine, kept on purpose after the data was copied. It can be removed once nobody needs it (runbook, "Moving data from MongoDB"). Old ObjectId references, for example in earlier CSV exports, map to the new UUIDs through the id map kept with the backups.
+11. User accounts have no password reset by email and no email verification (no mail service yet). A person who forgets their password needs staff help (runbook, "User accounts").
+12. Older anonymous messages are never linked to an account, even with the same email (D-42).
+13. Unknown paths answer status 200 with the in app "Page not found" (D-62).
+14. The user dashboard and the rebuilt admin console were checked in Chrome on Linux at desktop width and 320 px. Every screen passes automated axe checks in the test suite; no screen reader session, no Safari, Firefox or real phone yet.
+15. Before the release with user accounts reaches a server that holds real data, take a `pg_dump` backup; the `migrate` service then applies `0001` to `0003` on the next `up`.
 
 ## 8. Integration notes
 

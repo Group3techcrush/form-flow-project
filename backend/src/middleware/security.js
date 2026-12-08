@@ -25,7 +25,8 @@ export function devCors(config) {
   const allowed = new Set(config.corsOrigins);
   return cors({
     origin: (origin, cb) => cb(null, origin !== undefined && allowed.has(origin)),
-    methods: ['GET', 'POST'],
+    methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'],
+    credentials: true,
     allowedHeaders: ['Content-Type', 'X-Request-Id'],
     exposedHeaders: ['X-Request-Id', 'Location', 'Retry-After'],
     maxAge: 600,

@@ -1,3 +1,4 @@
+import { Realms, makePrincipal } from '../auth/permissions.js';
 import { readSessionToken } from '../auth/session.js';
 import { AppError, ErrorCodes } from '../utils/errors.js';
 
@@ -21,7 +22,7 @@ export function rejectCrossSite(req, res, next) {
   next();
 }
 
-/** Require a valid admin session; sets req.admin. */
+/** Require a valid admin session; sets req.admin and req.principal (staff realm). */
 export function requireAdmin(authService) {
   return async function requireAdminSession(req, res, next) {
     const session = await authService.resolve(readSessionToken(req));
@@ -30,6 +31,7 @@ export function requireAdmin(authService) {
       return;
     }
     req.admin = session;
+    req.principal = makePrincipal(Realms.STAFF, { id: session.userId, role: session.user.role });
     next();
   };
 }

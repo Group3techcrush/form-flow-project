@@ -46,9 +46,9 @@ describe('POST /api/submissions: success', () => {
     expect(stored).toMatchObject({ name: 'John Doe', email: 'john@example.com', message: VALID.message, schema_version: 1 });
     expect(stored.created_at.toISOString()).toBe(res.body.createdAt);
     expect(stored.updated_at).toBeInstanceOf(Date);
-    expect(stored).toMatchObject({ read_at: null, read_by: null });
+    expect(stored).toMatchObject({ read_at: null, read_by: null, user_id: null });
     expect(Object.keys(stored).sort()).toEqual(
-      ['created_at', 'email', 'id', 'message', 'name', 'read_at', 'read_by', 'schema_version', 'updated_at'].sort(),
+      ['created_at', 'email', 'id', 'message', 'name', 'read_at', 'read_by', 'schema_version', 'updated_at', 'user_id'].sort(),
     );
   });
 

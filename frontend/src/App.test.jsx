@@ -88,11 +88,34 @@ describe('client side validation', () => {
     expect(fields.name).toHaveAttribute('aria-invalid', 'false')
   })
 
-  it('enforces maximum lengths on the inputs', () => {
+  it('counts the message like the API: an emoji is one character, and the counter is linked to the field', async () => {
+    const user = userEvent.setup()
     const { fields } = setup()
-    expect(fields.name).toHaveAttribute('maxLength', '100')
+    // The browser's maxLength counts UTF-16 units (an emoji is 2), so counted fields do not use it.
+    expect(fields.name).not.toHaveAttribute('maxLength')
+    expect(fields.message).not.toHaveAttribute('maxLength')
     expect(fields.email).toHaveAttribute('maxLength', '254')
-    expect(fields.message).toHaveAttribute('maxLength', '2000')
+    await user.type(fields.message, 'Hi 😀😀')
+    const counter = screen.getByText('5 / 2000 characters (minimum 10)')
+    expect(fields.message.getAttribute('aria-describedby')).toContain(counter.id)
+  })
+
+  it('lists every problem in an error summary that links to the fields', async () => {
+    const user = userEvent.setup()
+    const { fields, submit } = setup()
+    await user.type(fields.email, 'bad')
+    await user.click(submit)
+    const summary = screen.getByRole('alert')
+    expect(summary).toHaveTextContent('There is a problem')
+    const links = within(summary).getAllByRole('link')
+    expect(links.map((a) => a.textContent)).toEqual([
+      'Name: Name is required',
+      'Email: Must be a valid email address',
+      'Message: Message is required',
+    ])
+    expect(fields.name).toHaveFocus() // focus goes to the first field, the summary is announced
+    await user.click(links[1])
+    expect(fields.email).toHaveFocus()
   })
 })
 

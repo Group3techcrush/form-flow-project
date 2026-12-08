@@ -65,10 +65,17 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
       - run: npm run lint
-      - run: npm test
+      # Includes the axe accessibility checks (src/a11y.test.jsx).
+      - run: npm run test:coverage
       - run: npm run build
       - name: Audit production dependencies
         run: npm audit --omit=dev --audit-level=high
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: frontend-coverage
+          path: frontend/coverage/
+          retention-days: 14
 
   compose-smoke:
     name: Compose stack smoke test
@@ -109,12 +116,53 @@ jobs:
             -H 'Content-Type: application/json' -d '{"name":"","email":"bad"}')
           test "$code" = 400
           test "$(docker inspect -f '{{.State.ExitCode}}' formflow-migrate-1)" = 0
+      - name: User accounts work through Nginx
+        run: |
+          set -euo pipefail
+          # Origin as a browser sends it, so the backend's cross site check runs behind Nginx.
+          api() { curl -s -o /dev/null -w '%{http_code}' -b jar -c jar -H 'Origin: http://localhost' "$@"; }
+          body='{"email":"ci.user@example.com","displayName":"CI User","password":"smoke test passphrase 42"}'
+          test "$(api -X POST http://localhost/api/auth/register -H 'Content-Type: application/json' -d "$body")" = 202
+          test "$(api -X POST http://localhost/api/auth/login -H 'Content-Type: application/json' \
+            -d '{"email":"ci.user@example.com","password":"smoke test passphrase 42"}')" = 200
+          test "$(api http://localhost/api/auth/me)" = 200
+          test "$(api http://localhost/api/admin/session)" = 401   # a user session is not an admin session
+          # A message sent while signed in shows up on the user's own dashboard.
+          test "$(api -X POST http://localhost/api/submissions -H 'Content-Type: application/json' \
+            -d '{"name":"CI User","email":"ci.user@example.com","message":"Signed in smoke test message."}')" = 201
+          curl -fsS -b jar http://localhost/api/me/submissions | grep -q 'Signed in smoke test message.'
+          test "$(api 'http://localhost/api/me/stats?tz=UTC')" = 200
+          test "$(api http://localhost/api/me/activity)" = 200
+          test "$(api http://localhost/api/auth/sessions)" = 200
+          # Preferences are saved on the account.
+          test "$(api -X PATCH http://localhost/api/auth/me -H 'Content-Type: application/json' \
+            -d '{"theme":"dark","timeZone":"Africa/Lagos"}')" = 200
+          curl -fsS -b jar http://localhost/api/auth/me | grep -q '"timeZone":"Africa/Lagos"'
+          test "$(api -X PATCH http://localhost/api/auth/me -H 'Content-Type: application/json' -d '{"role":"admin"}')" = 400
+          test "$(api -X POST http://localhost/api/auth/logout)" = 204
+          test "$(api http://localhost/api/auth/me)" = 401
+      - name: Dashboard pages are served by Nginx with a strict policy
+        run: |
+          set -euo pipefail
+          for path in /dashboard /dashboard/submissions/x /account /login /register /admin /admin/users; do
+            headers=$(curl -fsS -D - -o page.html "http://localhost$path")
+            grep -q '<div id="root">' page.html
+            echo "$headers" | grep -qi '^cache-control: no-store'
+            echo "$headers" | grep -i '^content-security-policy:' | grep -q "script-src 'self';"
+            if echo "$headers" | grep -i '^content-security-policy:' | grep -q 'unsafe-inline'; then exit 1; fi
+          done
+          # The API is still proxied, not answered by the SPA fallback.
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost/api/me/submissions)" = 401
       - name: The API database role cannot change the schema
         run: |
           set -a; . ./.env; set +a
           dbq() { docker compose -f docker-compose.yml exec -T -e PGPASSWORD="$DB_APP_PASSWORD" postgres \
             psql -h 127.0.0.1 -U "$DB_APP_USER" -d "$DB_NAME" -v ON_ERROR_STOP=1 -qAt -c "$1"; }
           test "$(dbq 'SELECT count(*) FROM submissions')" -ge 1
+          # Tables added by later migrations get the same row privileges automatically (default privileges).
+          test "$(dbq 'SELECT count(*) FROM users')" -ge 1
+          dbq 'SELECT count(*) FROM user_sessions' > /dev/null
+          test "$(dbq 'SELECT count(*) FROM user_events')" -ge 1
           if dbq 'DROP TABLE submissions'; then echo "app role could drop a table"; exit 1; fi
           if dbq 'CREATE TABLE ci_probe (x int)'; then echo "app role could create a table"; exit 1; fi
       - name: Logs on failure

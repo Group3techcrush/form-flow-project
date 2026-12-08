@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
+import { Button, FormAlert, TextField } from '../components/ui/index.js'
+import { AuthLayout } from '../shell/AuthLayout.jsx'
 import { adminErrorMessage, signIn } from './api.js'
 
+/** Staff sign in. Separate from the user sign in: other accounts, other cookie, violet accent. */
 export default function LoginPage({ notice, onSignedIn }) {
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
@@ -11,6 +14,7 @@ export default function LoginPage({ notice, onSignedIn }) {
   const passwordRef = useRef(null)
 
   useEffect(() => {
+    document.title = 'Sign in · FormFlow Admin'
     usernameRef.current?.focus()
   }, [])
 
@@ -31,86 +35,55 @@ export default function LoginPage({ notice, onSignedIn }) {
     } catch (err) {
       setError(adminErrorMessage(err))
       setPassword('')
-      passwordRef.current?.focus()
       setBusy(false)
+      passwordRef.current?.focus()
     }
   }
 
   return (
-    <div className="admin admin-login">
-      <main className="admin-login__card" aria-labelledby="login-title">
-        <div className="admin-brand admin-brand--stacked">
-          <img src="/form.png" alt="" width="44" height="44" />
-          <span className="admin-brand__name">
-            FormFlow <span className="admin-brand__tag">Admin</span>
-          </span>
-        </div>
-        <h1 id="login-title" className="admin-login__title">
-          Sign in to view messages
-        </h1>
-        <p className="admin-login__lead">For authorised staff only.</p>
-
-        {notice && !error && (
-          <p className="admin-alert admin-alert--info" role="status">
-            {notice}
-          </p>
-        )}
-
-        <form className="admin-form" onSubmit={handleSubmit} noValidate aria-busy={busy}>
-          <div className="admin-field">
-            <label htmlFor="admin-username">Username</label>
-            <input
-              ref={usernameRef}
-              id="admin-username"
-              name="username"
-              autoComplete="username"
-              autoCapitalize="none"
-              spellCheck="false"
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              readOnly={busy}
-              required
-            />
-          </div>
-          <div className="admin-field">
-            <label htmlFor="admin-password">Password</label>
-            <div className="admin-password">
-              <input
-                ref={passwordRef}
-                id="admin-password"
-                name="password"
-                type={showPassword ? 'text' : 'password'}
-                autoComplete="current-password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                readOnly={busy}
-                required
-              />
-              <button
-                type="button"
-                className="admin-btn admin-btn--ghost admin-password__toggle"
-                aria-pressed={showPassword}
-                aria-controls="admin-password"
-                onClick={() => setShowPassword((v) => !v)}
-              >
-                {showPassword ? 'Hide' : 'Show'}
-              </button>
-            </div>
-          </div>
-
-          <div role="alert" className={error ? 'admin-alert admin-alert--error' : 'admin-alert--empty'}>
-            {error}
-          </div>
-
-          <button type="submit" className="admin-btn admin-btn--primary admin-btn--block" disabled={busy}>
-            {busy && <span className="admin-spinner admin-spinner--light" aria-hidden="true" />}
-            {busy ? 'Signing in...' : 'Sign in'}
-          </button>
-        </form>
-        <p className="admin-login__back">
-          <a href="/">Back to the website</a>
+    <AuthLayout
+      realm="admin"
+      title="Sign in to the admin console"
+      intro="For authorised staff only."
+      footer={<a href="/">Back to the website</a>}
+    >
+      {notice && !error && (
+        <p className="auth-notice" role="status">
+          {notice}
         </p>
-      </main>
-    </div>
+      )}
+      <form className="auth-form" onSubmit={handleSubmit} noValidate aria-busy={busy}>
+        <FormAlert message={error} takeFocus={false} />
+        <TextField
+          ref={usernameRef}
+          id="admin-username"
+          label="Username"
+          autoComplete="username"
+          autoCapitalize="none"
+          spellCheck={false}
+          value={username}
+          onChange={(e) => setUsername(e.target.value)}
+          readOnly={busy}
+        />
+        <div className="password-field">
+          <TextField
+            ref={passwordRef}
+            id="admin-password"
+            label="Password"
+            type={showPassword ? 'text' : 'password'}
+            autoComplete="current-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            readOnly={busy}
+          />
+          <Button variant="ghost" size="sm" className="password-field__toggle" aria-pressed={showPassword} aria-controls="admin-password" onClick={() => setShowPassword((v) => !v)}>
+            {showPassword ? 'Hide' : 'Show'}
+          </Button>
+        </div>
+        <Button type="submit" block loading={busy}>
+          {busy ? 'Signing in...' : 'Sign in'}
+        </Button>
+      </form>
+    </AuthLayout>
   )
 }

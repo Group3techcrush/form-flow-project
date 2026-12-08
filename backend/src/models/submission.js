@@ -1,13 +1,14 @@
 import { sql } from 'drizzle-orm';
-import { check, index, pgTable, smallint, text, timestamp, uuid, varchar } from 'drizzle-orm/pg-core';
+import { check, index, pgTable, smallint, text, uuid, varchar } from 'drizzle-orm/pg-core';
 import {
   EMAIL_PATTERN,
   SUBMISSION_LIMITS as L,
   SUBMISSION_SCHEMA_VERSION,
 } from '../validation/submissionLimits.js';
+import { timestampMs } from './columns.js';
+import { users } from './user.js';
 
-/** Timestamps are UTC with millisecond precision, exactly what a JavaScript Date holds. */
-export const timestampMs = (name) => timestamp(name, { withTimezone: true, precision: 3, mode: 'date' });
+export { timestampMs };
 
 // Limits are written into the SQL as literals. char_length counts Unicode characters
 // (code points), exactly as zod's .min() and .max() do in the API.
@@ -38,10 +39,13 @@ export const submissions = pgTable(
     // Read tracking for the admin console. Null until an admin first opens the message.
     readAt: timestampMs('read_at'),
     readBy: varchar('read_by', { length: 64 }),
+    // Optional link to an authenticated user account; kept null on account deletion.
+    userId: uuid('user_id').references(() => users.id, { onDelete: 'set null' }),
   },
   (t) => [
     index('submissions_created_at_id_idx').on(t.createdAt.desc().nullsFirst(), t.id.desc().nullsFirst()),
     index('submissions_email_created_at_idx').on(t.email, t.createdAt.desc().nullsFirst()),
+    index('submissions_user_id_created_at_id_idx').on(t.userId, t.createdAt.desc().nullsFirst(), t.id.desc().nullsFirst()),
     check('submissions_name_check', sql`char_length(${t.name}) BETWEEN ${n(L.name.min)} AND ${n(L.name.max)} AND ${t.name} = btrim(${t.name})`),
     check(
       'submissions_email_check',
@@ -64,11 +68,25 @@ export function toPublicSubmission(row) {
   };
 }
 
-/** Admin representation: the public fields plus read tracking. */
+/** Admin representation: the public fields plus read tracking and the sending account, if any. */
 export function toAdminSubmission(row) {
   return {
     ...toPublicSubmission(row),
     readAt: row.readAt ? row.readAt.toISOString() : null,
     readBy: row.readBy ?? null,
+    userId: row.userId ?? null,
+  };
+}
+
+/**
+ * What the sender sees of their own message: delivery and read status with the
+ * time it was read, but never which staff member read it (read_by stays staff only).
+ */
+export function toUserSubmission(row) {
+  return {
+    ...toPublicSubmission(row),
+    delivery: 'delivered',
+    status: row.readAt ? 'read' : 'unread',
+    readAt: row.readAt ? row.readAt.toISOString() : null,
   };
 }

@@ -1,4 +1,7 @@
 import { z } from 'zod';
+import { cursorField, limitField } from '../utils/cursor.js';
+import { ID_PATTERN } from './ids.js';
+import { timeZoneField } from './timeZone.js';
 
 export const PAGE_SIZES = Object.freeze([10, 25, 50, 100]);
 export const SEARCH_MAX = 100;
@@ -19,6 +22,9 @@ const filterFields = {
   to: isoDateTime.optional(),
   status: z.enum(['all', 'new', 'read'], { error: 'Must be all, new or read' }).default('all'),
   sort: z.enum(['newest', 'oldest'], { error: 'Must be newest or oldest' }).default('newest'),
+  // Messages from one account, or only anonymous or only signed in senders.
+  userId: z.string().regex(ID_PATTERN, 'Must be a user id').transform((v) => v.toLowerCase()).optional(),
+  sender: z.enum(['all', 'anonymous', 'registered'], { error: 'Must be all, anonymous or registered' }).default('all'),
 };
 
 const fromBeforeTo = (v) => !v.from || !v.to || Date.parse(v.from) <= Date.parse(v.to);
@@ -37,27 +43,27 @@ export const listQuerySchema = z
 
 export const exportQuerySchema = z.strictObject(filterFields).refine(fromBeforeTo, rangeIssue);
 
-function isTimeZone(tz) {
-  try {
-    new Intl.DateTimeFormat('en-US', { timeZone: tz });
-    return true;
-  } catch {
-    return false;
-  }
-}
+export const statsQuerySchema = z.strictObject({ tz: timeZoneField });
 
-// IANA names only ("Africa/Lagos", "UTC", "Etc/GMT+1"). Offsets such as "+01:00" are refused: PostgreSQL
-// reads those as POSIX zones, where the sign is the other way round, so days would be bucketed wrongly.
-const TIME_ZONE_NAME = /^[A-Za-z][A-Za-z0-9_+-]*(\/[A-Za-z0-9_+-]+)*$/;
+export { ID_PATTERN } from './ids.js';
 
-export const statsQuerySchema = z.strictObject({
-  tz: z
-    .string()
-    .trim()
-    .max(64)
-    .refine((tz) => TIME_ZONE_NAME.test(tz) && isTimeZone(tz), 'Unknown time zone')
-    .default('UTC'),
+/** GET /api/admin/users. Newest accounts first, keyset paged. */
+export const usersListQuerySchema = z.strictObject({
+  q: z.string().trim().max(SEARCH_MAX, `Search must be at most ${SEARCH_MAX} characters`).optional(),
+  status: z.enum(['all', 'active', 'inactive'], { error: 'Must be all, active or inactive' }).default('all'),
+  limit: limitField(100, 25),
+  cursor: cursorField.optional(),
 });
 
-/** Message ids are UUIDs (version 7 for new messages). Anything else cannot exist, so it is a 404 without a query. */
-export const ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const BULK_READ_MAX = 100;
+
+/** POST /api/admin/submissions/read: mark up to 100 messages as opened at once. */
+export const bulkReadSchema = z.strictObject({
+  ids: z
+    .array(z.string().regex(ID_PATTERN, 'Must be a message id').transform((v) => v.toLowerCase()), {
+      error: 'ids must be a list of message ids',
+    })
+    .min(1, 'Select at least one message')
+    .max(BULK_READ_MAX, `At most ${BULK_READ_MAX} messages at once`)
+    .transform((ids) => [...new Set(ids)]),
+});

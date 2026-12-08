@@ -9,6 +9,9 @@ export const TEST_ENV = Object.freeze({
   BUILD_TIME: '2026-12-03T10:00:00Z',
   DATABASE_URL: 'postgres://127.0.0.1:1/formflow_unused',
   RATE_LIMIT_MAX: '100000',
+  USER_LOGIN_RATE_LIMIT_MAX: '100000',
+  REGISTER_RATE_LIMIT_MAX: '100000',
+  PASSWORD_CHANGE_RATE_LIMIT_MAX: '100000',
 });
 
 export function buildTestConfig(overrides = {}) {

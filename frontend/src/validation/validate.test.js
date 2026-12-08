@@ -19,6 +19,12 @@ describe('validateField mirrors backend rules', () => {
     ['message', 'short', 'Message must be at least 10 characters'],
     ['message', 'm'.repeat(2001), 'Message must be at most 2000 characters'],
     ['message', '0123456789', undefined],
+    // Counted in Unicode characters like the API: an emoji is one, not two.
+    ['name', '😀😀', undefined],
+    ['name', '😀', 'Name must be at least 2 characters'],
+    ['message', '😀'.repeat(2000), undefined],
+    ['message', '😀'.repeat(2001), 'Message must be at most 2000 characters'],
+    ['message', 'Hi 😀😀😀😀', 'Message must be at least 10 characters'],
   ])('%s %j gives %s', (field, value, expected) => {
     expect(validateField(field, value)).toBe(expected)
   })

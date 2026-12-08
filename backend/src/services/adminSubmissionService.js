@@ -1,6 +1,6 @@
-import { and, asc, count, desc, eq, gte, ilike, isNotNull, isNull, lte, or, sql } from 'drizzle-orm';
+import { and, asc, avg, count, desc, eq, gte, ilike, inArray, isNotNull, isNull, lte, or, sql } from 'drizzle-orm';
 import { PgCodes, pgCode } from '../db/errors.js';
-import { submissions } from '../db/schema.js';
+import { submissions, users } from '../db/schema.js';
 import { toAdminSubmission } from '../models/submission.js';
 import { AppError, ErrorCodes } from '../utils/errors.js';
 
@@ -18,7 +18,7 @@ export function escapeLike(text) {
  * becomes a query parameter; nothing from the request is ever spliced into SQL.
  * Returns undefined when there is nothing to filter.
  */
-export function buildFilter({ q, from, to, status } = {}) {
+export function buildFilter({ q, from, to, status, userId, sender } = {}) {
   const conditions = [];
   if (q) {
     const pattern = `%${escapeLike(q)}%`;
@@ -28,6 +28,9 @@ export function buildFilter({ q, from, to, status } = {}) {
   if (to) conditions.push(lte(submissions.createdAt, new Date(to)));
   if (status === 'new') conditions.push(isNull(submissions.readAt));
   if (status === 'read') conditions.push(isNotNull(submissions.readAt));
+  if (userId) conditions.push(eq(submissions.userId, userId));
+  if (sender === 'anonymous') conditions.push(isNull(submissions.userId));
+  if (sender === 'registered') conditions.push(isNotNull(submissions.userId));
   return conditions.length ? and(...conditions) : undefined;
 }
 
@@ -85,6 +88,19 @@ export function createAdminSubmissionService({ db, now = () => new Date() }) {
       return this.get(id);
     },
 
+    /**
+     * Mark several messages as opened by `username`. Messages already opened
+     * keep their first record. Unknown ids are ignored. Returns how many changed.
+     */
+    async markManyRead(ids, username) {
+      const changed = await q()
+        .update(submissions)
+        .set({ readAt: now(), readBy: username })
+        .where(and(inArray(submissions.id, ids), isNull(submissions.readAt)))
+        .returning({ id: submissions.id });
+      return { updated: changed.length };
+    },
+
     /** Headline counts and a daily series, with calendar days in the viewer's time zone. */
     async stats({ timeZone, days = 14 }) {
       const at = now();
@@ -112,13 +128,22 @@ export function createAdminSubmissionService({ db, now = () => new Date() }) {
       const byDay = new Map(buckets.map((b) => [b.date, b.count]));
       const sum = (keys) => keys.reduce((n, k) => n + (byDay.get(k) ?? 0), 0);
 
-      const [{ total, unread }] = await q()
-        .select({ total: count(), unread: count(sql`CASE WHEN ${submissions.readAt} IS NULL THEN 1 END`) })
-        .from(submissions);
+      const [[{ total, unread, averageSeconds }], [{ registeredUsers }]] = await Promise.all([
+        q()
+          .select({
+            total: count(),
+            unread: count(sql`CASE WHEN ${submissions.readAt} IS NULL THEN 1 END`),
+            averageSeconds: avg(sql`extract(epoch from ${submissions.readAt} - ${submissions.createdAt})`).mapWith(Number),
+          })
+          .from(submissions),
+        q().select({ registeredUsers: count() }).from(users),
+      ]);
 
       return {
         total,
         unread,
+        registeredUsers,
+        averageSecondsToRead: total - unread > 0 ? Math.round(averageSeconds) : null,
         today: byDay.get(today) ?? 0,
         last7Days: sum(last30.slice(-7)),
         last30Days: sum(last30),

@@ -4,3 +4,4 @@
  */
 export { submissions } from '../models/submission.js';
 export { adminSessions, adminUsers } from '../models/admin.js';
+export { userEvents, userSessions, users } from '../models/user.js';
