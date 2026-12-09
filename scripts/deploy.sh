@@ -29,6 +29,7 @@ if grep -qx postgres <<< "$(dc ps --status running --services)"; then
   mkdir -p backups
   chmod 700 backups
   file="backups/formflow-before-deploy-$(date -u +%Y%m%dT%H%M%SZ).dump"
+  # shellcheck disable=SC2016  # the variables are expanded inside the postgres container
   dc exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --format=custom --no-owner' > "$file"
   if ! grep -q 'TABLE DATA public' <<< "$(dc exec -T postgres pg_restore --list < "$file")"; then
     echo "The backup $file looks wrong, so nothing was deployed."
