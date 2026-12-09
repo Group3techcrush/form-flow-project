@@ -1,0 +1,92 @@
+# Automatic deploy to the production VM (docs/DEPLOY_AZURE.md, Part 11; DECISIONS D-73).
+# Runs after CI has passed for a push to main, or by hand from the Actions tab.
+# It connects over SSH with a key that the server restricts to
+# scripts/deploy-from-ci.sh, so the key can only ask for the latest main to be deployed.
+#
+# Settings in the GitHub environment "production":
+#   variables DEPLOY_HOST (site address), DEPLOY_USER (VM user), DEPLOY_HOST_KEY
+#   (the VM's /etc/ssh/ssh_host_ed25519_key.pub), and the secret DEPLOY_SSH_KEY.
+name: Deploy
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Deploys queue up and never cancel each other halfway.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy main to production
+    # Only for a passing CI run of a push to main in this repository, or a manual run on main.
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment:
+      name: production
+      url: https://${{ vars.DEPLOY_HOST }}
+    env:
+      DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+      DEPLOY_USER: ${{ vars.DEPLOY_USER }}
+      DEPLOY_HOST_KEY: ${{ vars.DEPLOY_HOST_KEY }}
+      SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+    steps:
+      - name: Check the settings
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          missing=0
+          for name in DEPLOY_HOST DEPLOY_USER DEPLOY_HOST_KEY DEPLOY_SSH_KEY; do
+            if [ -z "${!name}" ]; then echo "::error::$name is not set in the production environment."; missing=1; fi
+          done
+          exit "$missing"
+
+      - name: Prepare SSH (pinned host key)
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          install -m 700 -d ~/.ssh
+          ( umask 077; printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key )
+          printf '%s %s\n' "$DEPLOY_HOST" "$DEPLOY_HOST_KEY" > ~/.ssh/known_hosts
+
+      - name: Deploy on the VM
+        id: deploy
+        run: |
+          echo "Deploying ${SHA} to ${DEPLOY_HOST}"
+          ssh -i ~/.ssh/deploy_key \
+            -o IdentitiesOnly=yes -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
+            -o ConnectTimeout=30 -o ServerAliveInterval=30 -o ServerAliveCountMax=10 \
+            "${DEPLOY_USER}@${DEPLOY_HOST}" "${SHA}" | tee deploy.log
+          # The server skips a commit that is no longer the latest on main; the newer run deploys that one.
+          if grep -q '^SKIPPED:' deploy.log; then echo "skipped=true" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Check the live site from outside
+        if: steps.deploy.outputs.skipped != 'true'
+        run: |
+          body=''
+          for _ in $(seq 1 12); do
+            body=$(curl -fsS --max-time 10 "https://${DEPLOY_HOST}/api/version" || true)
+            if printf '%s' "$body" | grep -q "\"commit\":\"${SHA}\""; then echo "Live: $body"; exit 0; fi
+            sleep 10
+          done
+          echo "::error::https://${DEPLOY_HOST}/api/version does not report ${SHA}. Last answer: ${body:-none}"
+          exit 1
+
+      - name: Remove the key
+        if: always()
+        run: rm -f ~/.ssh/deploy_key

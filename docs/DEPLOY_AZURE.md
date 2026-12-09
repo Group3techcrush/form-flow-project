@@ -202,6 +202,8 @@ scripts/deploy.sh
 
 That one command gets the latest code, backs up the database into `backups/`, builds, runs the database migrations and restarts. The data and the certificate are kept.
 
+Once Part 11 is set up, you do not need to do this by hand: merging into `main` deploys by itself. Running `scripts/deploy.sh` by hand still works at any time; it waits its turn if an automatic deploy is running.
+
 ## Part 10: Daily care
 
 Run these on the VM, inside the `formflow` folder. First this line, once per login, so `dc` is short for the long Compose command:
@@ -229,11 +231,59 @@ Backups contain personal data: keep them private and never commit them.
 
 **Never** run `docker compose down -v`, `docker volume rm` or `docker volume prune` on the server. They delete the database and the certificates. `dc down` without `-v` is safe.
 
+## Part 11: Deploy automatically after every merge (optional)
+
+After this one time setup, every merge into `main` goes live by itself: GitHub runs the checks, and only when they pass does the **Deploy** workflow connect to the VM and run `scripts/deploy.sh` (backup first, as always). It takes about as long as a deploy by hand, plus the checks. Merging into `main` then means going live, so only merge pull requests whose checks are green.
+
+How it stays safe:
+
+1. GitHub gets its own SSH key, not yours. The VM only lets that key run `scripts/deploy-from-ci.sh`, which deploys the latest `main` and nothing else: no shell, no other commands, no port forwarding.
+2. The VM's own key is stored on GitHub, so GitHub refuses to connect to anything pretending to be your VM.
+3. The private key is a GitHub secret: nobody can read it back, not even you.
+
+Do these steps **after** the pull request that adds the Deploy workflow is merged and you have run `git pull` once on the VM (Part 9).
+
+**Step 1 (on your laptop): make the key for GitHub.** No passphrase, because GitHub has to use it without you:
+
+```bash
+ssh-keygen -t ed25519 -N "" -C formflow-github-deploy -f ~/.ssh/formflow_github_deploy
+```
+
+**Step 2 (on your laptop): let the VM accept it, for deploys only.** One line:
+
+```bash
+printf 'restrict,command="/home/azureuser/formflow/scripts/deploy-from-ci.sh" %s\n' "$(cat ~/.ssh/formflow_github_deploy.pub)" | ssh formflow 'cat >> ~/.ssh/authorized_keys'
+```
+
+Your own key keeps working exactly as before.
+
+**Step 3 (on your laptop): tell GitHub about the VM.** These use the GitHub command line tool (`gh auth status` must say you are logged in). Replace the site address if yours is different:
+
+```bash
+gh api -X PUT repos/Group3techcrush/form-flow-project/environments/production --silent
+gh variable set DEPLOY_HOST --env production --body formflow-group3.southafricanorth.cloudapp.azure.com
+gh variable set DEPLOY_USER --env production --body azureuser
+gh variable set DEPLOY_HOST_KEY --env production --body "$(ssh formflow cat /etc/ssh/ssh_host_ed25519_key.pub)"
+gh secret set DEPLOY_SSH_KEY --env production < ~/.ssh/formflow_github_deploy
+```
+
+The last line sends the private key straight from the file to GitHub without showing it. Keep the file `~/.ssh/formflow_github_deploy` private, or delete it now: GitHub has its copy.
+
+**Step 4 (in the browser): check that GitHub can reach port 22.** GitHub's machines connect from changing addresses. In the portal, open the VM, **Networking**: the inbound rule for port 22 must have **Source** `Any`. If it shows only your own IP, GitHub cannot connect. The VM only accepts keys, never passwords, so an open port 22 cannot be guessed into; check with `ssh formflow "sudo sshd -T | grep -i '^passwordauthentication'"`, which must say `passwordauthentication no`.
+
+**Step 5 (in the browser): try it.** On GitHub open **Actions**, then **Deploy** on the left, **Run workflow**, branch `main`, **Run workflow**. After a few minutes the run shows a green tick and the "Check the live site from outside" step prints the live version.
+
+From now on: merge, wait, done. To see what happened, open **Actions**, **Deploy**. GitHub emails you when a run fails. A failed deploy leaves the previous version running whenever the failure happens before the restart; otherwise read the log in the failed step and fix it as in the table below.
+
+To switch automatic deploys off: on the VM, delete the line containing `formflow-github-deploy` from `~/.ssh/authorized_keys` (`nano ~/.ssh/authorized_keys`), and on GitHub open **Actions**, **Deploy**, the `...` menu, **Disable workflow**.
+
 ## Troubleshooting
 
 | What you see | What to do |
 |---|---|
 | `ssh` says `Permission denied (publickey)` | Use `azureuser@`, the right key file (`-i ~/.ssh/formflow-vm_key.pem`), and run `chmod 600` on it (Part 4). |
+| The Deploy workflow fails at "Deploy on the VM" with `Permission denied` or `Host key verification failed` | Redo Part 11 steps 2 and 3. If the VM was recreated, its host key changed: set `DEPLOY_HOST_KEY` again. |
+| The Deploy workflow fails at "Deploy on the VM" with a timeout | Part 11 step 4: port 22 must be open to `Any`. |
 | `ssh` hangs and times out | In the portal, VM, **Networking**: an inbound rule must allow port 22. Check that the VM is **Running** in Overview. |
 | `docker: permission denied` | Log out and in again (Part 5, step 3). |
 | The build stops with `Killed` or `exit code 137` | Not enough memory. Run `free -h`: the `Swap` line must show about 2.0G. If not, run `scripts/server-setup.sh` again. |

@@ -227,7 +227,7 @@ The beginner guide for a single Ubuntu VM that builds the images itself is [DEPL
 alias dc='docker compose -f docker-compose.yml -f docker-compose.https.yml'
 ```
 
-4. `scripts/make-server-env.sh <site address>` writes `.env` with new random passwords and refuses to overwrite an existing one. `scripts/deploy.sh` pulls `main`, backs up the database (private file in `backups/`, checked with `pg_restore --list`), builds, migrates, starts, and checks `/api/version` over HTTPS. `scripts/server-setup.sh` installs Docker from Ubuntu's packages and adds 2 GB of swap.
+4. `scripts/make-server-env.sh <site address>` writes `.env` with new random passwords and refuses to overwrite an existing one. `scripts/deploy.sh` pulls `main`, backs up the database (private file in `backups/`, checked with `pg_restore --list`), builds, migrates, starts, and checks `/api/version` over HTTPS. With automatic deploys set up (docs/DEPLOY_AZURE.md, Part 11; D-73) the **Deploy** workflow runs it after CI passes on `main`, through `scripts/deploy-from-ci.sh`; only one deploy runs at a time. `scripts/server-setup.sh` installs Docker from Ubuntu's packages and adds 2 GB of swap.
 
 ## Roll back by tag
 
