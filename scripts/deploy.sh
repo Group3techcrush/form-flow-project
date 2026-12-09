@@ -6,7 +6,9 @@
 #        scripts/deploy.sh --no-pull  (deploys the code exactly as it is checked out)
 set -euo pipefail
 cd "$(dirname "$0")/.."
-umask 077  # backups hold personal data: readable by this user only
+# Code files must stay readable by the non root user inside the containers.
+# Only the backups are private (see step 2), so no strict umask here.
+umask 022
 
 dc() { docker compose -f docker-compose.yml -f docker-compose.https.yml "$@"; }
 
@@ -19,6 +21,9 @@ https_port="${https_port:-443}"
 if [ "${1:-}" != "--no-pull" ]; then
   echo "1. Getting the latest code..."
   git pull --ff-only
+  # Repair files that an earlier version of this script pulled as owner only.
+  git ls-files -z | xargs -0 chmod go+r
+  git ls-files -z | xargs -0 -n1 dirname | sort -u | xargs chmod go+rx
 else
   echo "1. Using the code as it is checked out."
 fi
@@ -29,8 +34,9 @@ if grep -qx postgres <<< "$(dc ps --status running --services)"; then
   mkdir -p backups
   chmod 700 backups
   file="backups/formflow-before-deploy-$(date -u +%Y%m%dT%H%M%SZ).dump"
+  # Backups hold personal data: readable by this user only.
   # shellcheck disable=SC2016  # the variables are expanded inside the postgres container
-  dc exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --format=custom --no-owner' > "$file"
+  ( umask 077; dc exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --format=custom --no-owner' > "$file" )
   if ! grep -q 'TABLE DATA public' <<< "$(dc exec -T postgres pg_restore --list < "$file")"; then
     echo "The backup $file looks wrong, so nothing was deployed."
     exit 1
