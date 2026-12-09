@@ -54,7 +54,7 @@ curl -i -X POST http://localhost/api/submissions -H 'Content-Type: application/j
   -d '{"name":"John Doe","email":"john@example.com","message":"I would like to know more about FormFlow."}'
 ```
 
-Stop with `docker compose down`. **Never add `-v`**: that deletes the database volume and every submission. Operations, backups, deploys and rollbacks are in [docs/RUNBOOK.md](docs/RUNBOOK.md).
+Stop with `docker compose down`. **Never add `-v`**: that deletes the database volume and every submission. Operations, backups, deploys and rollbacks are in [docs/RUNBOOK.md](docs/RUNBOOK.md). A step by step guide to put the site online with HTTPS on an Azure Ubuntu VM is in [docs/DEPLOY_AZURE.md](docs/DEPLOY_AZURE.md).
 
 `docker-compose.override.yml` is loaded automatically on developer machines and publishes PostgreSQL (port `DB_DEV_PORT`, default 5432) and the backend on `127.0.0.1` for local tools. Servers deploy with `docker compose -f docker-compose.yml ...` so that file is ignored.
 
@@ -107,17 +107,21 @@ Integration tests start a real PostgreSQL 18.7 per test file through `embedded-p
 ├── backend/                 Express API, migrations, tests, Dockerfile
 ├── frontend/                React app, Nginx config, tests, Dockerfile
 ├── postgres/init/           First start script: creates the app and migration roles
+├── caddy/Caddyfile          HTTPS in front of the site on a server
+├── scripts/                 Server setup, .env creation and one command deploy
 ├── docs/
 │   ├── API.md               API contract with examples
 │   ├── AUDIT.md             Initial audit, findings and their resolution
 │   ├── DECISIONS.md         Decisions and assumptions log
 │   ├── adr/                 Architecture decision records
 │   ├── RUNBOOK.md           Operations: deploy, rollback, backup, troubleshooting
+│   ├── DEPLOY_AZURE.md      Step by step deploy on an Azure Ubuntu VM
 │   ├── TEST_REPORT.md       Test evidence
 │   └── HANDOVER.md          Handover for the next groups
 ├── .github/workflows/ci.yml CI: lint, test, smoke test, build and publish images
 ├── docker-compose.yml       Production shaped stack
 ├── docker-compose.override.yml  Local development additions only
+├── docker-compose.https.yml Server additions: Caddy and HTTPS
 └── .env.example             Configuration template (placeholders only)
 ```
 
