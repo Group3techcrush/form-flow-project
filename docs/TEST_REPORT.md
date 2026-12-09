@@ -1,235 +1,656 @@
 # FormFlow Test Report
 
-Date: 2026-12-04, updated 2026-12-07 for the admin console (section 9) and for the move to PostgreSQL (section 10), and 2026-12-08 for user accounts, the user dashboard and the rebuilt admin console (section 11). Sections 1 to 4 show the current results. Sections 5 to 9 were run while FormFlow used MongoDB; section 10 repeats the checks that depend on the database against PostgreSQL. Code under test: branch `main`, commits `40315c7` through `c47f926` plus the documentation commit that adds this file. The `/api/version` result in row 3 and the footer in section 6 were captured from images rebuilt at `f842d14` (same application code as the phase 6 build); the commit shown is the `GIT_SHA` build argument.
+**Project:** FormFlow
+**Work Package:** Group 3 – Dockerization and Image Registry
+**Repository:** https://github.com/Group3techcrush/form-flow-project
+**Branch:** `main`
+**Report date:** 2026-12-09
+**Latest verified commit:** `0e1c3f8979f03ce9dce3e13868aa684e66c827f2`
 
-## 1. Summary
+---
 
-| Area | Result |
+## 1. Executive Summary
+
+This report documents the testing and verification performed on the FormFlow application, including frontend and backend functionality, Docker image builds, Docker Compose integration, PostgreSQL connectivity, database persistence, GitHub Actions CI, and published container images.
+
+The application uses a three-tier architecture:
+
+1. **Frontend:** Web application served through Nginx.
+2. **Backend:** Node.js and Express API.
+3. **Database:** PostgreSQL.
+
+The original MongoDB implementation was replaced with PostgreSQL. The PostgreSQL implementation was subsequently tested through the application, including database migrations, user accounts, form submissions and persistence.
+
+### Overall test summary
+
+| Test area | Result |
 |---|---|
-| Backend lint (`npm run lint`) | Pass |
-| Backend tests (`npm test`) | 262 of 262 pass, 19 files, against a real PostgreSQL 18.7 (194 before user accounts, 167 on MongoDB) |
-| Backend coverage (`npm run test:coverage`) | Lines 98.05%, statements 96.65%, branches 91.02%, functions 97% |
-| `npx drizzle-kit check` | "Everything's fine" (migrations 0000 to 0003) |
-| Backend `npm audit --omit=dev` | 0 vulnerabilities |
-| Frontend lint, tests, build | Pass; 286 of 286 tests, 12 files (64 before user accounts), including axe checks of every screen |
-| Frontend coverage (`npm run test:coverage`) | Lines 91.59%, statements 90.54%, branches 88.64%, functions 91.68% |
-| Frontend `npm audit --omit=dev` | 0 vulnerabilities |
-| Same commands in the CI image (`node:26`, Node 26.14.0, npm 11.21.3, Debian 13) | All pass, identical counts |
-| Docker Compose end to end (section 5) | All checks pass |
-| Fresh clone with only `.env` filled in | Stack healthy, submission stored, database not exposed |
-| Browser check (Chrome, desktop) and headless Chrome at 360, 768, 1024, 1440 px | Pass |
-| Admin console in Chrome (desktop) and headless Chrome at 390 px, against the real local database | Pass (section 9), repeated in Chrome on PostgreSQL (section 10) |
-| Move to PostgreSQL: data copy, least privilege, backup and restore (section 10) | All checks pass; 10 messages and 2 accounts copied, every field identical |
+| Backend automated tests | 262 tests passed |
+| Backend line coverage | 98.05% |
+| Frontend automated tests | 286 tests passed |
+| Frontend line coverage | 91.59% |
+| Frontend accessibility checks | Automated axe checks passed |
+| Backend and frontend linting | Passed |
+| Dependency security audits | Passed |
+| Docker image builds | Passed |
+| Docker Compose integration | Passed |
+| PostgreSQL integration | Passed |
+| GitHub Actions CI | Passed |
+| GHCR image publishing | Passed |
+| Published-image deployment test | Passed |
+| End-to-end form submission | Passed |
+| Database persistence after application-container recreation | Passed |
 
-## 2. Environment
+The published-image integration test confirmed that the frontend and backend images retrieved from GitHub Container Registry could run together with PostgreSQL in a separate Docker Compose environment.
 
-| Item | Version |
+---
+
+## 2. Test Environment
+
+Testing was performed on the development machine using Docker Desktop, Docker Compose, Git Bash and a web browser.
+
+### 2.1 Development environment
+
+| Component | Configuration |
 |---|---|
-| Host OS | Ubuntu 26.04.1 LTS |
-| Docker, Compose | 29.1.3, 2.40.3 |
-| Node.js (local), npm | 24.3.0, 11.7.0 |
-| Node.js (containers and CI) | 26 (`node:26-alpine3.24`, `node:26`) |
-| PostgreSQL (containers and tests) | 18.7 (`postgres:18.7-alpine3.24`; `embedded-postgres` 18.7.0-beta.19 bundles the same server release) |
-| Drizzle ORM, drizzle-kit, pg | 0.45.4, 0.31.11, 8.23.1 |
-| MongoDB (before 2026-12-07) | 8.0.38 (`mongo:8.0.38-noble`) |
-| Nginx | `nginxinc/nginx-unprivileged:1.30-alpine` |
+| Operating system | Windows |
+| Terminal | Git Bash |
+| Container platform | Docker Desktop |
+| Container orchestration | Docker Compose |
+| Compose version | v5.5.1 |
+| Source control | Git and GitHub |
+| Container registry | GitHub Container Registry (GHCR) |
+| Frontend server | Nginx |
+| Backend runtime | Node.js |
+| Backend framework | Express |
+| Database | PostgreSQL 18.7 |
+| Browser testing | Chrome |
 
-The host already runs Apache on port 80, so the local `.env` used `HTTP_PORT=8080` (DECISIONS D-21). Every `http://localhost` command from the brief below therefore uses port 8080. On a host where port 80 is free the default `.env.example` value (80) applies unchanged.
+### 2.2 Application services
 
-## 3. Backend tests
+The production Compose configuration defines the following services:
 
-Commands: `cd backend && npm ci && npm run lint && npm run test:coverage && npm audit --omit=dev`.
+| Service | Purpose |
+|---|---|
+| `frontend` | Serves the web application and proxies API requests |
+| `backend` | Handles application requests and business logic |
+| `postgres` | Stores application data |
+| `migrate` | Applies database schema migrations |
 
-Integration tests run against a real PostgreSQL 18.7, one server per test file, started by `embedded-postgres`. The database is never mocked in integration tests.
+### 2.3 Container networking
 
-| File | Tests | What it covers |
+The application uses separate Docker networks to control service communication.
+
+- The frontend communicates with the backend through the internal application network.
+- The backend communicates with PostgreSQL through the database network.
+- PostgreSQL is not directly exposed to the public web interface.
+- The frontend is the externally accessible application entry point.
+
+A named Docker volume is used for PostgreSQL data persistence.
+
+---
+
+## 3. Backend Testing
+
+The backend was tested to verify API functionality, database operations, validation, error handling, security controls and application health.
+
+### 3.1 Automated tests
+
+The backend test suite completed with:
+
+| Metric | Result |
+|---|---:|
+| Tests passed | 262 |
+| Line coverage | 98.05% |
+| Test status | Passed |
+
+The backend integration tests use a real PostgreSQL instance.
+
+### 3.2 Backend functionality verified
+
+The following areas were covered by the backend test suite:
+
+- API health and version endpoints.
+- Request validation and error handling.
+- Form submission processing.
+- PostgreSQL database operations.
+- Database connection failure handling.
+- User registration and authentication.
+- Session handling.
+- Admin authentication and session management.
+- Submission retrieval and management.
+- Input validation and security-related checks.
+- Database migration consistency.
+
+### 3.3 Health and failure handling
+
+The backend health endpoints were tested to verify application availability and database connectivity.
+
+The tests covered:
+
+- Successful health responses when the database is available.
+- Degraded health responses when database connectivity fails.
+- Recovery after the database becomes available again.
+- Application behaviour when dependencies are unavailable.
+
+**Result:** Backend automated tests passed.
+
+---
+
+## 4. Frontend Testing
+
+The frontend was tested to verify the user interface, form behaviour, validation, accessibility and API integration.
+
+### 4.1 Automated tests
+
+| Metric | Result |
+|---|---:|
+| Tests passed | 286 |
+| Line coverage | 91.59% |
+| Accessibility checks | Passed |
+
+### 4.2 Frontend functionality verified
+
+Testing covered:
+
+- Landing page rendering.
+- Form fields and submission behaviour.
+- Required-field validation.
+- Email format validation.
+- Message length validation.
+- Loading and submission states.
+- Successful submission feedback.
+- Error messages.
+- Backend communication through relative API paths.
+- Responsive layouts.
+- Keyboard accessibility.
+- Accessibility attributes and screen-reader status announcements.
+
+Automated axe accessibility checks were included in the frontend test suite.
+
+### 4.3 Responsive interface
+
+The application interface was tested at desktop and mobile viewport sizes.
+
+The application supports responsive layouts, including smaller mobile screens.
+
+**Result:** Frontend automated tests and build checks passed.
+
+---
+
+## 5. Docker and Application Integration Testing
+
+The frontend, backend and database were integrated using Dockerfiles and Docker Compose.
+
+### 5.1 Image build verification
+
+The frontend and backend Docker images were built successfully.
+
+The images were inspected to verify their configuration and architecture.
+
+Both application components were also tested using ARM64 image builds.
+
+The ARM64 tests were performed through emulation on the development machine; they were not tests on a physical ARM64 host.
+
+### 5.2 Docker Compose service verification
+
+The production Compose configuration was tested to verify:
+
+- Service startup and dependencies.
+- Frontend-to-backend communication.
+- Backend-to-PostgreSQL communication.
+- Database health checks.
+- Application health checks.
+- Migration service execution.
+- Persistent database storage.
+- Service networking.
+
+The migration service completed successfully, and the application services reached their expected health states.
+
+### 5.3 Application accessibility
+
+The application was accessed through the frontend container.
+
+The frontend successfully served the web application and forwarded API requests to the backend.
+
+### 5.4 Persistence testing
+
+The application was tested to verify that submitted records remained available after application containers were recreated.
+
+The PostgreSQL data volume was retained during these tests.
+
+**Result:** Docker image builds, service integration and application-container persistence checks passed.
+
+---
+
+## 6. PostgreSQL Integration and Database Testing
+
+The application database was changed from MongoDB to PostgreSQL.
+
+The PostgreSQL implementation was integrated into the backend and Docker Compose configuration.
+
+### 6.1 Database configuration
+
+The PostgreSQL service uses environment-based configuration and a named persistent volume.
+
+Database access is separated into roles:
+
+- The PostgreSQL superuser is reserved for bootstrap and maintenance.
+- `formflow_app` is used by the application API.
+- `formflow_migrate` is used for database migrations.
+
+The backend communicates with PostgreSQL through the internal Docker network.
+
+### 6.2 Database migrations
+
+The migration system was tested to verify that:
+
+- Migration files are recognised.
+- The migration journal and schema remain consistent.
+- Migrations execute successfully.
+- The migration service completes successfully.
+- The application can access the resulting database schema.
+
+The migration service is configured to run before the backend depends on the updated schema.
+
+### 6.3 Database tables
+
+The PostgreSQL database was inspected to confirm the presence of the application tables.
+
+The verified tables included:
+
+- `admin_sessions`
+- `admin_users`
+- `submissions`
+- `user_events`
+- `user_sessions`
+- `users`
+
+The `submissions` table was inspected to confirm its columns, constraints and relationship to registered users.
+
+### 6.4 Database security
+
+The database configuration was tested to confirm separation between application and migration privileges.
+
+The application database role is restricted to the permissions required by the API rather than owning the database schema.
+
+### 6.5 MongoDB migration
+
+MongoDB was the original database implementation.
+
+The application was subsequently migrated to PostgreSQL. The previous MongoDB data volume was deliberately retained on the development machine after migration rather than being deleted during testing.
+
+**Result:** PostgreSQL integration, migration execution and database structure verification passed.
+
+---
+
+## 7. User Accounts and Dashboard Testing
+
+The user account functionality was tested after the PostgreSQL integration.
+
+### 7.1 User account functionality
+
+Testing covered:
+
+- User registration.
+- User sign-in.
+- Session handling.
+- Authenticated form submission.
+- User dashboard access.
+- User preferences.
+- Account-related operations.
+
+### 7.2 Form submission and user association
+
+A registered user was able to submit a message through the application.
+
+The application confirmed successful submission and displayed the submitted message in the user's dashboard.
+
+The database was inspected to verify that submissions were stored and associated with the appropriate registered user where applicable.
+
+### 7.3 Admin console
+
+The admin console was also tested.
+
+Its functionality includes:
+
+- Admin authentication.
+- Dashboard statistics.
+- Message listing and search.
+- Message status and read information.
+- User management.
+- Filtering and CSV export.
+
+The admin console and user dashboard were checked in Chrome at desktop and mobile viewport sizes.
+
+**Result:** User account, dashboard and admin functionality checks passed within the tested environment.
+
+---
+
+## 8. Known Issues and Limitations
+
+The following limitations remain relevant to the application and its deployment.
+
+1. Rate limiting is maintained in memory per backend instance. A shared store will be required before running multiple backend replicas.
+2. TLS, HTTPS certificates and HSTS are not configured in the application stack. These belong at the deployment edge.
+3. If another reverse proxy is placed in front of the frontend container, the `TRUST_PROXY` configuration must reflect the proxy arrangement.
+4. Admin search currently uses PostgreSQL `ILIKE` matching. A `pg_trgm` index may be required if the dataset grows substantially.
+5. `actionlint` was not available on the development machine. The GitHub Actions workflow was subsequently executed successfully on GitHub.
+6. PostgreSQL creates database roles when the data volume is first initialised. Changing credentials later requires the documented runbook procedure.
+7. Admin sign-in rate limiting is also in memory and resets when the backend restarts.
+8. Admin accounts can be disabled, but the command-line management functionality does not provide account deletion.
+9. The admin console was tested in Chrome on Linux at desktop and mobile viewport sizes. Real-device testing and testing in Safari and Firefox remain outstanding.
+10. The previous MongoDB volume, `formflow_mongo_data`, remains on the development machine intentionally after migration. It should not be removed until the retained data is no longer required.
+11. User accounts do not yet have email-based password recovery or email verification because a mail service has not been integrated.
+12. Older anonymous messages are not automatically linked to registered accounts.
+13. Unknown application paths currently return the application-level Page Not Found interface.
+14. Automated accessibility checks passed, but a separate manual screen-reader test has not been completed.
+15. Before deploying the user-account release to a server containing real data, a PostgreSQL backup should be taken before applying outstanding migrations.
+
+### 8.1 GitHub Actions validation
+
+Although `actionlint` was unavailable locally, the workflow was subsequently executed on GitHub.
+
+The successful workflow included:
+
+- Backend checks.
+- Frontend checks.
+- Docker Compose smoke testing.
+- Frontend image publishing.
+- Backend image publishing.
+- Multi-platform image verification.
+
+The results are documented in Section 12.
+
+---
+
+## 9. Security and Configuration Verification
+
+The application configuration was reviewed to reduce unnecessary exposure of services and credentials.
+
+The following areas were verified:
+
+- Environment variables are used for database credentials.
+- Real `.env` files are excluded from source control.
+- `.env.example` contains placeholder configuration.
+- PostgreSQL is not published as a public application port in the production Compose configuration.
+- Backend and database services communicate over Docker networks.
+- Application containers use the configured service dependencies and health checks.
+- Published images contain application release metadata.
+- GitHub Actions uses the repository's GitHub token for GHCR authentication and image publishing.
+
+Sensitive credentials were not included in the test report.
+
+---
+
+## 10. GitHub Actions CI and Image Publishing Preparation
+
+The GitHub Actions workflow was configured to automate application validation and container image publishing.
+
+The workflow includes:
+
+1. Backend dependency installation.
+2. Backend linting and automated tests.
+3. Database migration consistency checks.
+4. Backend dependency security audit.
+5. Frontend dependency installation.
+6. Frontend linting and automated tests.
+7. Frontend accessibility checks.
+8. Frontend production build.
+9. Frontend dependency security audit.
+10. Docker Compose smoke testing.
+11. Container image builds.
+12. Image publishing to GitHub Container Registry.
+13. Multi-platform manifest verification.
+
+The workflow supports builds for:
+
+- `linux/amd64`
+- `linux/arm64`
+
+The deployment job remains a disabled placeholder for Group 4.
+
+**Result:** The GitHub Actions workflow executed successfully on GitHub. Detailed results are recorded in Section 12.
+
+---
+
+## 11. Test Evidence and Verification Checklist
+
+The following evidence should be retained with the project documentation and handover materials.
+
+| # | Evidence | Verification |
 |---|---|---|
-| `tests/unit/config.test.js` | 22 | Defaults, empty strings treated as unset, `DATABASE_URL` or `DB_*` components, `DB_PASSWORD_FILE`, `DB_SSL`, production requires credentials, every invalid value reported at once |
-| `tests/unit/http.test.js` | 15 | Health 200 and 503 with a fake database, live endpoint, version, security headers, 404 and JSON errors |
-| `tests/unit/errorHandler.test.js` | 22 | Mapping of zod and body-parser errors, PostgreSQL constraint codes (23514, 23502, 22001) to 400, connection failures (network codes, SQLSTATE class 08, shutdown codes, pool timeouts) to 503; unknown errors hidden behind `INTERNAL_ERROR`; logged errors never carry query values or row data |
-| `tests/unit/migrations.test.js` | 3 | No drift: drizzle-kit finds nothing to generate; the frozen SQL holds the current limits; the journal lists every migration with its hash, oldest first |
-| `tests/unit/admin.test.js` | 12 | scrypt hash format and parameters, token hashing, admin filter SQL (LIKE escaping, date ranges, read status) rendered by Drizzle |
-| `tests/integration/submissions.test.js` | 42 | Health with a real database; 201 with UUID version 7 ids; normalisation; every validation rule, including Unicode counting; every CHECK constraint refuses bad rows written directly; index scans in both list orders (EXPLAIN) |
-| `tests/integration/hardening.test.js` | 24 | Operator injection attempts (`$gt`, `$ne` and similar) refused, query strings treated as text; body limits; a real duplicate key error leaks no row data to the response or log |
-| `tests/integration/dbDown.test.js` | 3 | Database never reachable: health 503, live 200, fast 503 that leaks nothing; connects once PostgreSQL appears; outage during operation answered within 3 s, then recovery |
-| `tests/integration/migrations.test.js` | 7 | First run applies all files, second run applies none; two runners at once (advisory lock); edited applied file refused; unknown newer migration tolerated; admin table constraints refuse bad rows. (The app role's missing schema rights are checked on the Compose stack, section 10, and in CI.) |
-| `tests/integration/migrateCli.test.js` | 2 | `src/migrate.js` as a process: exit 0 twice, exit 1 without leaking the URL when the database is unreachable |
-| `tests/integration/server.test.js` | 3 | `src/server.js` as a process: invalid config exits 1, graceful shutdown with exit 0 on `SIGTERM` and `SIGINT` |
-| `tests/integration/admin.test.js` | 29 | Sign in, sessions, expired session cleanup, list, filters, LIKE wildcards matched literally, mark as read once, stats bucketed by IANA time zone on a fixed clock, CSV export of 10,050 rows in batches |
-| `tests/integration/adminCli.test.js` | 4 | `src/admin.js` as a process: create, list, disable, enable and reset; weak passwords and bad usernames refused; password never printed; clear message when the migrations have not run |
-| `tests/unit/permissions.test.js` | 9 | Every role maps to the right capabilities per realm, unknown roles get none; strict schemas for profile changes (`PATCH /api/auth/me`) and bulk read ids |
-| `tests/unit/userAuth.test.js` | 7 | Password rules (length counted in Unicode characters, common password list), browser label from the User-Agent, cursor encoding |
-| `tests/integration/userAuth.test.js` | 16 | Register (same answer for new and existing addresses), sign in, session rotation, password change ends other sessions, sessions list and revoke, delete account keeps messages unlinked, cross site and JSON rules, realm isolation both ways, rate limits, log privacy |
-| `tests/integration/me.test.js` | 22 | Own messages only, `404` for another account's id, keyset paging, search and filters, stats by time zone, activity feed, reading never sets `read_at`, no `read_by` exposed, admin user list, detail, deactivate and reactivate |
-| `tests/integration/dashboards.test.js` | 13 | Profile and preference changes (defaults, emoji names, unknown fields refused, CHECK constraints), bulk mark as opened (first reader kept, limits, staff only), new stats fields, log privacy, `503` when the database is down |
-| `tests/integration/importMongo.test.js` | 7 | MongoDB export decoding, deterministic UUIDs, dry run writes nothing, copy with times, read tracking and working passwords, rerun adds nothing, one bad row rolls back everything without printing its content |
+| 1 | Frontend image build | Successful Docker build output |
+| 2 | Backend image build | Successful Docker build output |
+| 3 | ARM64 frontend image | Image architecture inspection and runtime check |
+| 4 | ARM64 backend image | Image architecture inspection and runtime check |
+| 5 | Docker Compose services | Service status and health checks |
+| 6 | Application accessibility | Browser showing the running application |
+| 7 | Successful form submission | Browser confirmation message |
+| 8 | PostgreSQL record | SQL query showing stored submission |
+| 9 | Persistence verification | Record remains after application-container recreation |
+| 10 | GitHub Actions CI | Successful GitHub Actions workflow |
+| 11 | GHCR packages | Frontend and backend package pages |
+| 12 | Published image pull | Successful Docker pull output |
+| 13 | Published-image deployment | Separate Compose project status |
+| 14 | API health | Successful `/api/health` response |
+| 15 | Application version | Successful `/api/version` response |
+| 16 | Published application submission | Browser confirmation from the GHCR deployment |
+| 17 | Published database record | SQL query against the GHCR test database |
+| 18 | Persistence after recreation | Same record remains after frontend/backend recreation |
 
-Coverage by file (lines, branches):
+Screenshots should be captured and stored in the project evidence folder where they have not already been captured.
 
-| File | Lines | Branches |
-|---|---|---|
-| `src/config/index.js` | 97.72% | 100% |
-| `src/db/connection.js` | 97.72% | 84.61% |
-| `src/db/migrate.js` | 100% | 100% |
-| `src/db/errors.js` | 100% | 87.5% |
-| `src/middleware/errorHandler.js` | 92% | 91.3% |
+---
 
-`src/server.js` and `src/migrate.js` are process entry points. They are tested by spawning them (`server.test.js`, `migrateCli.test.js`) and are excluded from in process coverage. The uncovered lines are the `headersSent` branch of the error handler and the concurrent `NamespaceExists` path in migration 001.
+## 12. GitHub Actions, GHCR Publishing and Published-Image Integration Test (2026-12-09)
 
-## 4. Frontend tests
+This section documents the final verification performed using the published frontend and backend images.
 
-Commands: `cd frontend && npm ci && npm run lint && npm run test:coverage && npm run build`.
+**Code under test:** `0e1c3f8979f03ce9dce3e13868aa684e66c827f2`
 
-| File | Tests | What it covers |
-|---|---|---|
-| `src/validation/validate.test.js` | 23 | Every client rule matches the backend messages and limits; normalisation |
-| `src/api/client.test.js` | 14 | Relative URLs only; envelope mapped to field errors; non JSON 502, 503, 504, 500 and 429 pages tolerated; invalid JSON tolerated; network error; 10 second timeout; caller abort; 2xx without JSON |
-| `src/App.test.jsx` | 16 | Branding, heading, release version in the footer (hidden when the API is unreachable); field named `message`; empty submit blocked with errors, `aria-invalid`, `aria-describedby` and focus on the first invalid field; whitespace and bad email blocked; errors clear as fields become valid; `maxLength` limits; busy state (`aria-busy`, disabled button, read only fields, "Sending..."); no duplicate submit by second click or Enter; normalised JSON sent once; success clears the form and announces through `aria-live`; server field errors shown next to fields with input kept; friendly messages for 503, Nginx 502 HTML, 429, 500 and an unreachable backend |
-| `src/admin/AdminApp.test.jsx` | 27 | Staff sign in (focus, validation, show password, wrong password and rate limit messages, a user session does not open the console, sign out); overview (five key numbers, trend, latest unread, quick filters, opening a message in place); messages (sender type, delivery and status, opening records once and returns focus, reply link encoded, search, status and sender filters, account filter from the address bar, unknown values ignored, CSV link, bulk mark as opened, paging and page size, empty states, error with retry, expired session); users (list, search, status filter, keyset paging, empty); user detail (counts, history, deactivate only after confirmation, cancel returns focus, reactivate, failure kept in the dialog, unknown account) |
-| `src/user/UserApp.test.jsx` | 24 | Route guards (redirect to sign in and back, no open redirect, expired session notice, retry when the server is down); overview; the four view states of "My messages"; keyset paging; detail in the user's time zone with read time but never the staff name; 404 state; new message prefilled with a linked confirmation; activity; registration (all fields checked, emoji counted as one, error summary focused, server field error mapped, auto sign in, neutral notice for an existing address); sign in errors; sessions (this device, sign out one, sign out everywhere behind a dialog that returns focus); preferences saved and applied; wrong current password mapped to its field; delete account behind a password dialog |
-| `src/utils/format.test.js` | 27 | Relative times, time zones, durations, previews that never split an emoji, filter query building, realm routing, safe return paths after sign in |
-| `src/components/ui/ui.test.jsx` | 23 | Shared components: buttons, fields and counters, error summary, dialog focus trap and focus return, toasts, tables as stacked cards, charts with text summaries and table view, view states |
-| `src/router/router.test.jsx`, `src/shell/AppShell.test.jsx`, `src/theme/theme.test.jsx` | 12, 7, 4 | Router and links, shell navigation and focus on page change, theme choice and storage |
-| `src/a11y.test.jsx` | 18 | axe (WCAG rules, colour contrast excluded because jsdom has no layout) on every public, user and admin screen, including forms with errors, open dialogs, the message panel and the selection bar; one test proves the helper reports real problems |
-| `src/styles/tokens.test.js` | 91 | Every drawn colour pair of both themes and both realms meets WCAG 2.2 AA |
+**Branch:** `main`
 
-## 5. End to end checks (Docker Compose)
+**Published image tag:** `sha-0e1c3f8`
 
-Commands from the brief, run with `HTTP_PORT=8080`. Response headers are shortened to the relevant ones; passwords were masked in the captured output.
+### 12.1 GitHub Actions CI and image publishing
 
-| # | Command | Expected | Result |
-|---|---|---|---|
-| 1 | `docker compose up -d --build` then `docker compose ps -a` | All healthy, `migrate` exited 0 | `backend`, `frontend`, `mongo` healthy; `migrate` `Exited (0)`; mongo init logged `created user "formflow_app" with readWrite on "formflow"` |
-| 2 | `curl -i http://localhost:8080/api/health` | 200 | `200 OK` `{"status":"ok","checks":{"database":"up"},...}` with `X-Request-Id` (32 hex characters from Nginx) |
-| 3 | `curl -i http://localhost:8080/api/version` | Version and commit from CI variables | `200 OK` `{"version":"1.0.0","commit":"f842d14e07ab13079d00873853c82c343ba8ee95","buildTime":"2026-12-04T09:45:49Z","environment":"production"}` |
-| 4 | Valid POST (John Doe) | 201 with `Location` | `201 Created`, `Location: /api/submissions/6b122ac3e0db20a6bb6a602d`, body with `id`, normalised fields and `createdAt` |
-| 5 | POST `{"name":"","email":"bad"}` | 400 with field details | `400` `VALIDATION_ERROR` with `name`, `email` and `message` details |
-| 6 | POST with `"email":{"$gt":""}` | 400, nothing stored | `400` `VALIDATION_ERROR` `{"field":"email","message":"Email must be a string"}` |
-| 7 | `mongosh` as the app user: latest 3 submissions | Records with normalised values | Records show `name`, lowercase `email`, `message`, `schemaVersion: 1`, `createdAt`, `updatedAt`, no `__v` |
-| 8 | `docker compose restart backend` then health and count | 200, record still present | `200 ok`; count unchanged (2) |
-| 9 | `docker compose down && docker compose up -d` (no `-v`) | Record still present | All healthy again; count unchanged (2); `migrate` logged `"applied":[],"skipped":1` (no op) |
-| 10 | `docker compose stop mongo` then health | 503 degraded | `503` `{"status":"degraded","checks":{"database":"down"},...}` |
-| 11 | POST while the database is down | Fast 503 | `503` `SERVICE_UNAVAILABLE` with `Retry-After: 5` in **0.048 s** |
-| 12 | 20 s into the outage: container state | Backend not restarted | Backend `Up (healthy)`, `RestartCount` 0 |
-| 13 | `docker compose start mongo`, wait 10 s, health | 200, recovered | `200 ok`; backend log `disconnected` then `connected` and `reconnected`; a new POST returned `201` |
-| 14 | `docker compose stop backend` then health | JSON 503 from Nginx | `503` `Content-Type: application/json`, `Retry-After: 5`, `SERVICE_UNAVAILABLE` envelope |
+GitHub Actions workflow run #9 completed successfully for the latest verified commit.
 
-Additional checks:
+The following jobs completed successfully:
 
 | Check | Result |
 |---|---|
-| `GET /` headers | `Content-Security-Policy` (self only, `frame-ancestors 'none'`), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy`, `Cross-Origin-Opener-Policy`, `Cache-Control: no-cache`, `Server: nginx` (no version) |
-| SPA deep link `/some/deep/link` | `200` `text/html`, `no-cache` |
-| Hashed asset `/assets/index-*.js` | `Cache-Control: public, max-age=31536000, immutable`, `Content-Encoding: gzip` |
-| `GET /api/nope`, `DELETE /api/health` | `404 NOT_FOUND`; `405` with `Allow: GET, HEAD` |
-| 40 kB POST | `413` JSON `PAYLOAD_TOO_LARGE` (from Nginx) |
-| API CSP | `default-src 'none';frame-ancestors 'none'` |
-| Production file only (`-f docker-compose.yml`) | Only the frontend publishes a port; MongoDB shows `27017/tcp` (internal only) |
-| Container users | Backend `uid=1000(node)`, frontend `uid=101(nginx)` |
-| App user privileges | `collMod` refused (`Unauthorized`); `admin` database not readable |
-| Migration user privileges | `collMod` allowed (`ok=1`) |
-| Direct insert of an invalid document as the app user | Rejected by the collection validator (code 121) |
-| Image labels | `org.opencontainers.image.version`, `.revision` (full SHA), `.created` present |
-| Upgrade of an existing volume to add the migration user (RUNBOOK) | Init script rerun as root: existing user left unchanged, migration user created; redeploy healthy; data intact |
-| Backup, dry run, restore (RUNBOOK commands) | `mongodump` exit 0; dry run "archive readable"; restore into the live database kept the count unchanged (duplicates skipped) |
-| Fresh `git clone`, `.env` from `.env.example` with new passwords, `-f docker-compose.yml up -d --build` (separate project name and port) | All healthy, both users created by the init script, POST `201`, page `200` |
+| Backend CI checks | Passed |
+| Frontend CI checks | Passed |
+| Docker Compose smoke test | Passed |
+| Frontend GHCR image publishing | Passed |
+| Backend GHCR image publishing | Passed |
+| Multi-platform image build and publishing | Passed |
 
-## 6. Browser checks
+Both frontend and backend images were published to GitHub Container Registry.
+
+The published images were tagged with the commit-specific tag:
+
+`sha-0e1c3f8`
+
+The workflow also verified that the published image manifests support both `linux/amd64` and `linux/arm64`.
+
+### 12.2 Pulling the published images
+
+Both published images were successfully authenticated, pulled and inspected on the development machine.
+
+The images tested were:
+
+- `ghcr.io/group3techcrush/formflow-frontend:sha-0e1c3f8`
+- `ghcr.io/group3techcrush/formflow-backend:sha-0e1c3f8`
+
+The local image inspection reported `linux/amd64`, matching the development machine's native architecture.
+
+The registry workflow independently verified the multi-platform manifests.
 
 | Check | Result |
 |---|---|
-| Page load in Chrome at `http://localhost:8080/` | Renders under the CSP; no console messages or CSP violations after reload |
-| Footer | "Version 1.0.0 (f842d14)" |
-| Empty submit | Errors under each field, focus moved to Name, form level message |
-| Valid submit | "Thank you! Your message has been sent." Form cleared. Record present in MongoDB with the email lowercased |
-| Submit with the backend stopped | "Our service is temporarily unavailable. Your message was not sent." Input kept |
-| Responsive layout (headless Chrome, exact viewports) | 360 px and 768 px: single column, full width fields and button; 1024 px and 1440 px: introduction beside the form. No horizontal scrolling. Inputs at least 44 px high, button 48 px |
+| GHCR authentication | Passed |
+| Frontend image pull | Passed |
+| Backend image pull | Passed |
+| Local image inspection | Passed |
+| Published image tag verification | Passed |
 
-The interactive Chrome window could not be resized below desktop width on this machine (window manager), so the narrow layouts were checked with headless Chrome at exact viewport sizes instead. Real device testing on Android and iOS is listed in the handover evidence checklist.
+### 12.3 Separate Docker Compose deployment
 
-## 7. Defects found and fixed during testing
+A separate Compose project named `formflow-ghcr-test` was created to test the published images independently of the existing development stack.
 
-| Found by | Defect | Fix |
+The production Compose file was used with the `--no-build` option so that the test would use the published images rather than rebuilding the application locally.
+
+The test environment used:
+
+- Published frontend image.
+- Published backend image.
+- PostgreSQL 18.7.
+- A separate PostgreSQL persistent volume.
+- Separate Docker networks.
+- Host port `8088`.
+
+The original development stack remained running independently.
+
+The separate environment started successfully.
+
+| Service | Observed result |
+|---|---|
+| PostgreSQL | Healthy |
+| Backend | Healthy |
+| Migration service | Exited successfully (0) |
+| Frontend | Started successfully |
+
+This confirmed that the published frontend and backend images could be used to start an independent application environment.
+
+### 12.4 HTTP and application version verification
+
+The application was accessed at:
+
+`http://localhost:8088`
+
+The following HTTP checks were performed:
+
+| Endpoint | Expected result | Observed result |
 |---|---|---|
-| Integration tests | With `autoIndex` on outside production, Mongoose could create `submissions` without a validator while migration 001 ran | `autoIndex` off everywhere; migration tolerates concurrent creation (D-19) |
-| Migrate CLI test | `MONGODB_URI` with a database name was ignored in favour of `MONGO_DB` | Database name taken from the URI when present |
-| Compose end to end | `readWrite` cannot run `collMod`, contrary to the original ADR text | Separate migration user with `dbAdmin` (D-20); ADR corrected |
-| Compose end to end | Bodies over 32 kB got Nginx's HTML 413 page | JSON envelope for 413 at Nginx |
-| Compose end to end | Helmet merged HTML oriented CSP defaults into JSON responses | Minimal API CSP (`useDefaults: false`) |
-| Code review during phase 5 | A regex lookbehind would break parsing on older iOS Safari | Same regex as the backend (zod), no lookbehind |
-| Admin component test | The sender button's accessible name ran the name and email together ("Amina Belloamina@example.com") | A space between the two text spans |
-| Admin code review | An email address containing `?` could add headers (for example `bcc`) to the "Reply by email" link | Address percent encoded in the `mailto:` link, covered by a test |
-| Admin browser check | Two line clamping on the table cell broke its borders | Clamp moved to an inner element |
-| Admin browser check at 390 px | Chart labels shrank to about 7 px | Larger SVG text on small screens |
-| Full backend run on the development machine | Seven parallel mongods ran out of memory (process killed) | At most 3 test files in parallel, 60 s mongod launch timeout (D-28) |
+| `GET /` | HTTP 200 | HTTP 200 OK |
+| `GET /healthz` | HTTP 200 | HTTP 200 OK, body `ok` |
+| `GET /api/health` | HTTP 200 with database available | HTTP 200 OK, database reported `up` |
+| `GET /api/version` | Application build metadata | HTTP 200 OK |
 
-## 8. Known limitations
+The version endpoint returned:
 
-1. The rate limiter uses an in memory store, so limits are per backend instance (D-11).
-2. `actionlint` was not available on the development machine. The workflow was parsed and checked structurally, and every command it runs was executed in the `node:26` image (section 1). It has not yet run on GitHub.
-3. No TLS in this stack; HSTS and certificates belong at the deployment edge (Group 4).
-4. Accessibility was checked with automated tests (labels, roles, `aria-invalid`, `aria-describedby`, `aria-live`, `aria-busy`, focus management) and by computing WCAG contrast ratios for every colour pair in the design tokens (lowest text pair 5.9:1, input borders 4.8:1, all AA). No screen reader session, manual keyboard walkthrough or external audit was done; these are in the handover evidence checklist.
+- **Version:** `1.0.0-main.0e1c3f8`
+- **Commit:** `0e1c3f8979f03ce9dce3e13868aa684e66c827f2`
+- **Build time:** `2026-12-08T18:02:31Z`
+- **Environment:** `production`
 
-## 9. Admin console checks (2026-12-07)
+This confirmed that the running application reported the expected published commit.
 
-Run against the Compose stack on the development machine, with the real local database (10 messages) after migration 002. A temporary account `qa_tester` was created for these checks and disabled afterwards; the two messages it opened were set back to New.
+### 12.5 End-to-end form submission
 
-| # | Check | Result |
-|---|---|---|
-| 1 | Back up the database, then `docker compose up -d --build` | Backup taken; migrate log `"applied":["002-admin-console"],"skipped":1`; all 10 messages kept |
-| 2 | `docker compose exec backend node src/admin.js create qa_tester` in a real terminal | Hidden prompt asked twice, password never shown, account created |
-| 3 | `curl -I /admin` | `200`, `Cache-Control: no-store`, `X-Robots-Tag: noindex, nofollow` |
-| 4 | `GET /api/admin/submissions` without a session | `401 UNAUTHORIZED` |
-| 5 | Sign in with a wrong password in Chrome | "Incorrect username or password.", password cleared |
-| 6 | Sign in with the right password | Dashboard: 10 total, 10 new, 1 today, 10 in the last 7 days; chart busiest day Dec 4 with 9; times in the browser time zone |
-| 7 | Open a message | Panel with sender, email, full received time with time zone and UTC, Delivered, first opened by `qa_tester`, reference and full text; row and New count updated |
-| 8 | Escape | Panel closes, focus returns to the row |
-| 9 | Search "pricing" and status "New only" | One match; filters kept in the address bar |
-| 10 | Export CSV through Nginx | `text/csv`, attachment file name, byte order mark, 10 rows plus the header |
-| 11 | Headless Chrome at 390 px | No horizontal scrolling; rows become cards; panel full width; chart labels readable |
-| 12 | Sign out, then reload `/admin` | Sign in page with "You have signed out."; the old session no longer works |
-| 13 | Browser console during all of the above | No errors |
+A browser test was performed against the published application running on port `8088`.
 
-## 10. PostgreSQL checks (2026-12-07)
+The test involved:
 
-Run on the development machine after the move from MongoDB, with the full Compose stack (`postgres`, `migrate`, `backend`, `frontend`) and the old `mongo` container still present but untouched.
+1. Opening the published application.
+2. Registering and signing in with a test account.
+3. Submitting a test message through the form.
+4. Verifying the application's success messages.
 
-| Check | Result |
-|---|---|
-| `docker compose up -d --build`, then `docker compose ps -a` | `postgres`, `backend`, `frontend` healthy; `migrate` `Exited (0)`; health reports `"database":"up"` |
-| PostgreSQL server log after the first migration run | No ERROR lines |
-| Backup of MongoDB before the move (`mongodump`), checked with a dry run restore | Archive readable |
-| Export, then import dry run | Every row passed the table constraints; nothing written |
-| Import with `--map` | 10 messages and 2 admin accounts added, "Verified"; map file with 12 entries |
-| Independent field by field comparison of MongoDB and PostgreSQL | 90 fields compared, 0 differences; 2 messages marked opened, as before |
-| Second export after the import | Identical to the first, so nothing arrived during the move |
-| Export from the old volume with a networkless temporary container (runbook procedure) | Identical to the imported export; temporary container removed, volume kept |
-| Sign in with the copied `admin` password through Nginx | 200 |
-| Stats (Africa/Lagos), list, one message, CSV export, sign out | Total 10, unread 8; CSV has 10 rows; all 200 |
-| Public form submission through Nginx | 201 with a UUID version 7 id (test row removed afterwards) |
-| Admin console in Chrome (desktop), temporary test account | Dashboard, chart, list and message drawer correct; UUID reference shown; no console errors (account disabled afterwards) |
-| App role (`formflow_app`) tries DROP, ALTER, CREATE, TRUNCATE and reading the `drizzle` schema | All refused |
-| Migration role owns every table; an unknown role cannot connect | Confirmed |
-| `pg_dump` backup, `pg_restore --list`, full restore into a scratch database | 4 table data entries; restore gave 10 messages and 3 accounts; scratch database dropped |
-| `npx drizzle-kit check` | "Everything's fine" |
-| `npm audit --omit=dev`, both tiers | 0 vulnerabilities |
+The application displayed the following confirmations:
 
-## 11. User accounts and dashboards (2026-12-08)
+- "Your message was sent and added to your dashboard."
+- "Thank you! Your message has been sent. We will get back to you soon."
 
-Run on the development machine against a throwaway stack: the API on embedded PostgreSQL 18.7 with migrations 0000 to 0003 applied, and the Vite development server. Test data only (one staff account, one test user, three anonymous messages); the live Compose stack and its volume were not touched.
+The test confirmed that the published frontend could communicate with the published backend and process an authenticated form submission.
 
-| Check | Result |
-|---|---|
-| Signed out visit to `/dashboard/submissions` | Redirected to `/login?next=...`; after sign in, back on the requested page |
-| Registration with an emoji in the display name | Counted as one character; signed in automatically; dashboard shown |
-| New message from the dashboard | Name and email prefilled; confirmation links to the stored message; message linked to the account |
-| Preferences (dark theme, Africa/Lagos) | Saved to the account, applied at once, kept after reload |
-| Admin overview | Five key numbers, 14 day trend, latest unread with "Open" in place |
-| Admin messages: select all new, bulk bar; open the registered user's message | Bulk bar counts correctly; opening records "First opened by staff", Escape closes, focus returns to the sender |
-| User side after staff opened the message | Status "read" with the time; no staff name in the response; activity shows "message read" |
-| Admin users: list, detail, deactivate with confirmation | Confirmation dialog; account deactivated, the user's session answers `401` at once; reactivated afterwards |
-| Every admin and user page at 320 px wide | No horizontal scrolling (the select all box stays visible in the card layout; the theme toggle moves into the menu) |
-| Nginx configuration in a throwaway container with the production build | `/dashboard`, `/dashboard/...`, `/account`, `/login`, `/register`, `/admin`, `/admin/users` serve the app with `no-store` (and `noindex` except sign in pages); `/api/...` still proxied |
-| CSP | `script-src 'self'`, `style-src 'self'`, no `unsafe-inline`; the build has no inline script or style, and no component uses inline styles |
+### 12.6 PostgreSQL database verification
 
-Added after the owner's approval: frontend coverage (`@vitest/coverage-v8`) and axe checks (`axe-core`), both development only and run in CI. Not done, and listed as open: a screen reader session, Safari and Firefox, and a real phone. The Compose smoke test in CI now covers registration, sign in, the user dashboard API, preferences and the new routes, but has not yet run on GitHub.
+The PostgreSQL database belonging to the separate GHCR test environment was inspected directly.
+
+The `submissions` table was queried, and the submitted test record was found.
+
+The database inspection confirmed:
+
+- The record was stored successfully.
+- The record had a generated UUID.
+- The creation timestamp was present.
+- The record was associated with the registered user.
+- The expected submission table structure and constraints were present.
+
+This confirmed that the published backend successfully wrote the submitted data to PostgreSQL.
+
+### 12.7 Persistence after application-container recreation
+
+The frontend and backend containers were recreated without rebuilding the published images.
+
+The command used was:
+
+`docker compose -p formflow-ghcr-test -f docker-compose.yml up -d --no-build --force-recreate frontend backend`
+
+After recreation:
+
+- PostgreSQL remained healthy.
+- The backend returned to a healthy state.
+- The frontend started successfully.
+- The migration service remained completed.
+- The PostgreSQL container and persistent volume were not recreated or removed.
+
+The submissions query was repeated after the application containers had been recreated.
+
+The previously verified submission record was still present in PostgreSQL.
+
+**Result:** The published application successfully stored a submission, and the record remained available after the frontend and backend containers were recreated.
+
+This test verified application-container persistence. It did not involve deleting or recreating the PostgreSQL data volume.
+
+### 12.8 Overall published-image integration result
+
+The published-image integration test passed.
+
+The test verified:
+
+- Successful retrieval of published GHCR images.
+- Independent Docker Compose deployment using published images.
+- PostgreSQL connectivity.
+- Successful application health checks.
+- Correct application version and commit metadata.
+- Successful authenticated form submission.
+- Database storage of the submitted record.
+- Persistence of the record after application-container recreation.
+
+This provides a tested container deployment baseline for Group 4.
+
+---
+
+## 13. Final Test Conclusion
+
+The FormFlow application has successfully completed the documented frontend, backend, database, Docker integration and published-image verification activities.
+
+The automated test suites passed with:
+
+- **Backend:** 262 tests and 98.05% line coverage.
+- **Frontend:** 286 tests and 91.59% line coverage.
+
+The GitHub Actions workflow also completed successfully, and both application images were published to GitHub Container Registry.
+
+The published images were independently pulled and deployed through a separate Docker Compose project. The running application passed its health checks, accepted a test form submission and stored the resulting record in PostgreSQL.
+
+The record remained available after the frontend and backend containers were recreated.
+
+### Handover status
+
+The Group 3 container integration and published-image verification work is complete.
+
+The following responsibilities remain outside the completed Group 3 deployment verification:
+
+1. Group 4 cloud VM provisioning and production deployment.
+2. Group 4 implementation and activation of the production deployment stage in GitHub Actions.
+3. Confirmation of the agreed image registry with the project lead, since the current workflow publishes to GHCR while the original assignment specified Docker Hub.
+4. Completion and packaging of any outstanding screenshot evidence.
+5. Group 5 independent testing and final project review.
+
+**Final result:** The FormFlow application has a tested Docker Compose deployment baseline, successful automated CI, published container images and verified PostgreSQL persistence. It is ready for the next deployment and handover stage.
