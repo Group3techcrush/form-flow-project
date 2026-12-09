@@ -174,13 +174,19 @@ Open that address. You should see FormFlow with a padlock in the address bar.
 
 ## Part 8: Create the first admin (on the VM)
 
-The admin console has no sign up page. Create the first staff account on the VM. Replace `alice` with the username you want:
+The admin console has no sign up page. Create the first staff account on the VM. Replace `alice` with the username you want, and `alice@example.com` with the email you will sign in with. Use an email that is not already used by a normal user account on the site:
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.https.yml exec backend node src/admin.js create alice
+docker compose -f docker-compose.yml -f docker-compose.https.yml exec backend node src/admin.js create alice alice@example.com
 ```
 
-Type a password (at least 12 characters) twice. Nothing appears while you type; that is normal. Then open `https://YOUR-SITE-ADDRESS/admin` and sign in.
+Type a password (at least 12 characters) twice. Nothing appears while you type; that is normal. Then open `https://YOUR-SITE-ADDRESS/login`, sign in with that email and password, and you are taken to the admin console.
+
+If your staff account was made before staff signed in by email, give it an email once (after updating the site as in Part 9):
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.https.yml exec backend node src/admin.js set-email alice alice@example.com
+```
 
 Normal users register themselves on the website.
 

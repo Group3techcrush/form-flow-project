@@ -16,9 +16,16 @@ const NOTICES = {
   deleted: 'Your account has been deleted.',
 }
 
+/**
+ * The one sign in page for everyone (DECISIONS D-71). The server says whether
+ * the address belongs to a staff member or a user, and the page goes to the
+ * admin console or the dashboard: the page that was asked for when it belongs
+ * to that realm, otherwise the realm's home.
+ */
 export default function LoginPage() {
   const { query } = useLocation()
-  const next = safeNext(query.get('next'))
+  const requested = query.get('next')
+  const next = safeNext(requested)
   const notice = NOTICES[query.get('notice')]
   const [values, setValues] = useState({ email: '', password: '' })
   const [errors, setErrors] = useState({})
@@ -41,6 +48,10 @@ export default function LoginPage() {
     setBusy(true)
     try {
       const data = await signIn(normalizeEmail(values.email), values.password)
+      if (data.realm === 'staff') {
+        navigate(safeNext(requested, 'staff'), { replace: true })
+        return
+      }
       setSessionUser(data.user)
       navigate(next, { replace: true })
     } catch (err) {
@@ -54,7 +65,7 @@ export default function LoginPage() {
   return (
     <AuthLayout
       title="Sign in"
-      intro="Follow your messages and see when our team has read them."
+      intro="Use the email and password of your FormFlow account."
       footer={
         <>
           New to FormFlow? <Link to={`/register${next !== '/dashboard' ? `?next=${encodeURIComponent(next)}` : ''}`}>Create an account</Link>

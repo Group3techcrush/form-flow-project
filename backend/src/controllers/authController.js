@@ -2,6 +2,7 @@ import {
   clearUserSessionCookie,
   parseUserAgentLabel,
   readUserSessionToken,
+  setSessionCookie,
   setUserSessionCookie,
 } from '../auth/session.js';
 import { AppError, ErrorCodes } from '../utils/errors.js';
@@ -25,7 +26,11 @@ function parse(schema, value) {
   return parsed.data;
 }
 
-export function createAuthController({ auth, cookie, emailVerificationEnabled }) {
+/**
+ * @param staff  optional { auth, cookie }: the admin auth service and the staff
+ *               cookie settings. With it, the sign in page serves both realms (D-71).
+ */
+export function createAuthController({ auth, cookie, emailVerificationEnabled, staff = null }) {
   return {
     async register(req, res) {
       const input = parse(registerSchema, req.body);
@@ -36,17 +41,34 @@ export function createAuthController({ auth, cookie, emailVerificationEnabled })
       });
     },
 
+    /**
+     * One sign in for everyone (DECISIONS D-71). A staff account with this
+     * email is tried first and opens a staff session; otherwise the end user
+     * account. `realm` tells the page where to go. Both checks always run one
+     * password verification each when the first one fails, so a failure takes
+     * the same time and gives the same answer whoever the address belongs to.
+     */
     async login(req, res) {
       const { email, password } = parse(userLoginSchema, req.body);
+      if (staff) {
+        const admin = await staff.auth.signInByEmail(email, password);
+        if (admin) {
+          setSessionCookie(req, res, admin.token, staff.cookie);
+          req.log?.info({ adminUser: admin.user.username }, 'admin signed in');
+          res.json({ realm: 'staff', user: admin.user, expiresAt: admin.expiresAt.toISOString() });
+          return;
+        }
+      }
       const userAgentLabel = parseUserAgentLabel(req.get('user-agent'));
       const result = await auth.signIn(email, password, { userAgentLabel, previousToken: readUserSessionToken(req) });
       if (!result) {
-        req.log?.warn('user sign in failed');
+        req.log?.warn('sign in failed');
         throw new AppError(401, ErrorCodes.INVALID_CREDENTIALS, 'Incorrect email or password');
       }
       setUserSessionCookie(req, res, result.token, cookie);
       req.log?.info({ userId: result.user.id }, 'user signed in');
       res.json({
+        realm: 'user',
         user: result.user,
         expiresAt: result.expiresAt.toISOString(),
         emailVerificationEnabled,

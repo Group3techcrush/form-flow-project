@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Root from '../Root.jsx'
 import { apiError, callsTo, jsonResponse, mockApi, noContent } from '../test/fetchMock.js'
 
-const STAFF = { username: 'admin', role: 'admin' }
+const STAFF = { username: 'admin', email: 'admin@example.com', role: 'admin' }
 const ACCOUNT_ID = '019af1c2-7b3e-7d41-9a6c-3f2e8b7c1d05'
 const ITEM_NEW = {
   id: '019af1c2-0000-7000-8000-000000000001',
@@ -81,82 +81,93 @@ afterEach(() => {
   window.history.replaceState(null, '', '/')
 })
 
-describe('admin sign in', () => {
-  it('shows the staff sign in when there is no session, then the console after signing in', async () => {
+const here = () => `${window.location.pathname}${window.location.search}`
+
+describe('admin sign in (one sign in page, D-71)', () => {
+  it('sends a visitor without a staff session to /login, then back to the page they wanted', async () => {
     const user = userEvent.setup()
     let session = UNAUTHORIZED
     const fetchFn = mockApi(
       signedIn({
         'GET /api/admin/session': () => session(),
-        'POST /api/admin/session': () => {
+        'POST /api/auth/login': () => {
           session = SESSION
-          return SESSION()
+          return jsonResponse(200, { realm: 'staff', user: STAFF, expiresAt: '2026-12-07T18:00:00.000Z' })
         },
       }),
     )
-    open('/admin')
-    // The first test also pays for loading the lazy admin chunk.
-    expect(await screen.findByRole('heading', { name: 'Sign in to the admin console' }, { timeout: 3000 })).toBeInTheDocument()
-    expect(screen.getByText('Admin')).toBeInTheDocument()
-    await waitFor(() => expect(screen.getByLabelText(/^Username/)).toHaveFocus())
+    open('/admin/users?status=active')
+    // The first test also pays for loading the lazy admin and sign in chunks.
+    expect(await screen.findByRole('heading', { name: 'Sign in', level: 1 }, { timeout: 3000 })).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/login')
+    expect(new URLSearchParams(window.location.search).get('next')).toBe('/admin/users?status=active')
+    expect(screen.queryByText('Your session has ended. Please sign in again.')).not.toBeInTheDocument()
 
-    await user.type(screen.getByLabelText(/^Username/), ' admin ')
+    await user.type(screen.getByLabelText(/^Email/), ' Admin@Example.com ')
     await user.type(screen.getByLabelText(/^Password/), 'secret passphrase')
     await user.click(screen.getByRole('button', { name: 'Sign in' }))
 
-    expect(await screen.findByRole('heading', { name: 'Overview', level: 1 }, { timeout: 3000 })).toBeInTheDocument()
-    expect(callsTo(fetchFn, 'POST /api/admin/session')[0].body).toEqual({ username: 'admin', password: 'secret passphrase' })
-    expect(screen.getByText('Admin console')).toBeInTheDocument()
-    expect(document.title).toBe('Overview · FormFlow Admin')
-  })
-
-  it('asks for both fields before sending, and can show the password', async () => {
-    const user = userEvent.setup()
-    const fetchFn = mockApi({ 'GET /api/admin/session': UNAUTHORIZED })
-    open('/admin')
-    await user.click(await screen.findByRole('button', { name: 'Sign in' }))
-    expect(screen.getByRole('alert')).toHaveTextContent('Enter your username and password.')
-    expect(screen.getByLabelText(/^Username/)).toHaveFocus()
+    expect(await screen.findByRole('heading', { name: 'Users', level: 1 }, { timeout: 3000 })).toBeInTheDocument()
+    expect(here()).toBe('/admin/users?status=active')
+    expect(callsTo(fetchFn, 'POST /api/auth/login')[0].body).toEqual({ email: 'admin@example.com', password: 'secret passphrase' })
     expect(callsTo(fetchFn, 'POST /api/admin/session')).toHaveLength(0)
-
-    const password = screen.getByLabelText(/^Password/)
-    const toggle = screen.getByRole('button', { name: 'Show' })
-    expect(password).toHaveAttribute('type', 'password')
-    await user.click(toggle)
-    expect(password).toHaveAttribute('type', 'text')
-    expect(screen.getByRole('button', { name: 'Hide' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByText('Admin console')).toBeInTheDocument()
+    expect(document.title).toBe('Users · FormFlow Admin')
   })
 
-  it.each([
-    ['INVALID_CREDENTIALS', 401, 'Incorrect username or password.'],
-    ['RATE_LIMITED', 429, 'Too many attempts. Please wait a few minutes and try again.'],
-  ])('explains %s in plain language, clears the password and keeps the username', async (code, status, text) => {
+  it('takes staff who open /login directly to the overview', async () => {
     const user = userEvent.setup()
-    mockApi({ 'GET /api/admin/session': UNAUTHORIZED, 'POST /api/admin/session': () => apiError(status, code) })
-    open('/admin')
-    await user.type(await screen.findByLabelText(/^Username/), 'admin')
-    await user.type(screen.getByLabelText(/^Password/), 'wrong')
+    mockApi(signedIn({ 'POST /api/auth/login': () => jsonResponse(200, { realm: 'staff', user: STAFF, expiresAt: '2026-12-07T18:00:00.000Z' }) }))
+    open('/login')
+    await user.type(await screen.findByLabelText(/^Email/), 'admin@example.com')
+    await user.type(screen.getByLabelText(/^Password/), 'secret passphrase')
     await user.click(screen.getByRole('button', { name: 'Sign in' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent(text)
-    expect(screen.getByLabelText(/^Password/)).toHaveValue('')
-    expect(screen.getByLabelText(/^Password/)).toHaveFocus()
-    expect(screen.getByLabelText(/^Username/)).toHaveValue('admin')
+    expect(await screen.findByRole('heading', { name: 'Overview', level: 1 }, { timeout: 3000 })).toBeInTheDocument()
+    expect(here()).toBe('/admin')
+  })
+
+  it('never takes a user into the admin console, even when the link asked for it', async () => {
+    const user = userEvent.setup()
+    const USER = { id: ACCOUNT_ID, email: 'amina@example.com', displayName: 'Amina Bello', role: 'user', theme: 'system', timeZone: 'UTC' }
+    mockApi({
+      'POST /api/auth/login': () => jsonResponse(200, { realm: 'user', user: USER, expiresAt: '2026-12-07T18:00:00.000Z' }),
+      'GET /api/admin/session': UNAUTHORIZED,
+    })
+    open('/login?next=%2Fadmin%2Fusers')
+    await user.type(await screen.findByLabelText(/^Email/), 'amina@example.com')
+    await user.type(screen.getByLabelText(/^Password/), 'secret passphrase')
+    await user.click(screen.getByRole('button', { name: 'Sign in' }))
+    await waitFor(() => expect(window.location.pathname).toBe('/dashboard'))
   })
 
   it('a user session does not open the admin console', async () => {
     // Separate realms: only the staff session endpoint decides.
     mockApi({ 'GET /api/admin/session': UNAUTHORIZED, 'GET /api/auth/me': () => jsonResponse(200, { user: { id: 'u' } }) })
     open('/admin/users')
-    expect(await screen.findByRole('heading', { name: 'Sign in to the admin console' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Sign in', level: 1 })).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/login')
   })
 
-  it('signs out and says so', async () => {
+  it('offers a retry when the server cannot be reached, instead of a sign in form', async () => {
+    const user = userEvent.setup()
+    let session = () => apiError(503, 'SERVICE_UNAVAILABLE')
+    mockApi(signedIn({ 'GET /api/admin/session': () => session() }))
+    open('/admin')
+    expect(await screen.findByRole('heading', { name: 'The admin console could not be loaded' })).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/admin')
+    session = SESSION
+    await user.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByRole('heading', { name: 'Overview', level: 1 })).toBeInTheDocument()
+  })
+
+  it('signs out and says so, without coming back here after the next sign in', async () => {
     const user = userEvent.setup()
     const fetchFn = mockApi(signedIn())
-    open('/admin')
+    open('/admin/users')
     await user.click(await screen.findByRole('button', { name: 'Sign out' }))
     expect(await screen.findByText('You have signed out.')).toBeInTheDocument()
     expect(callsTo(fetchFn, 'DELETE /api/admin/session')).toHaveLength(1)
+    expect(here()).toBe('/login?notice=signed-out')
   })
 })
 
@@ -365,7 +376,8 @@ describe('admin messages', () => {
     mockApi(signedIn({ 'GET /api/admin/submissions': UNAUTHORIZED }))
     open('/admin/submissions')
     expect(await screen.findByText('Your session has ended. Please sign in again.')).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Sign in to the admin console' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Sign in', level: 1 })).toBeInTheDocument()
+    expect(new URLSearchParams(window.location.search).get('next')).toBe('/admin/submissions')
   })
 })
 
@@ -621,5 +633,79 @@ describe('admin user dialogs focus', () => {
     open(path)
     await user.click(await screen.findByRole('button', { name: button }, { timeout: 3000 }))
     expect(within(screen.getByRole('dialog')).getByLabelText(field)).toHaveFocus()
+  })
+})
+
+describe('admin activity (D-72)', () => {
+  const AMINA = { id: ACCOUNT_ID, email: 'amina@example.com', displayName: 'Amina Bello' }
+  const FEED = {
+    items: [
+      { key: 'e1', type: 'signed_in', at: '2026-12-07T10:00:00.000Z', user: AMINA },
+      { key: `${ITEM_NEW.id}:read`, type: 'submission_read', at: '2026-12-07T09:30:00.000Z', user: AMINA, submissionId: ITEM_NEW.id, readBy: 'second' },
+      { key: 'old:sent', type: 'submission_sent', at: '2026-11-01T09:00:00.000Z', user: null, submissionId: 'old', senderName: 'John Doe' },
+    ],
+    nextCursor: 'cursor-2',
+  }
+
+  it('is in the console menu and lists everyone\'s activity in words, with who did it', async () => {
+    mockApi(signedIn({ 'GET /api/admin/activity': () => jsonResponse(200, FEED) }))
+    open('/admin/activity')
+    expect(await screen.findByRole('heading', { name: 'Activity', level: 1 }, { timeout: 3000 })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /Activity/, current: 'page' })).toHaveAttribute('href', '/admin/activity')
+
+    const list = await screen.findByRole('list', { name: 'Activity, newest first' })
+    const [first, second, third] = within(list).getAllByRole('listitem')
+    expect(within(first).getByText('Signed in')).toBeInTheDocument()
+    expect(within(first).getByRole('link', { name: 'Amina Bello' })).toHaveAttribute('href', `/admin/users/${ACCOUNT_ID}`)
+    expect(within(first).getByText('amina@example.com')).toBeInTheDocument()
+    expect(within(second).getByText('Message opened by second')).toBeInTheDocument()
+    expect(within(second).getByRole('link', { name: 'View their messages' })).toHaveAttribute('href', `/admin/submissions?userId=${ACCOUNT_ID}`)
+    expect(within(third).getByText('Sent a message')).toBeInTheDocument()
+    expect(within(third).getByText('John Doe (no account)')).toBeInTheDocument()
+    expect(within(third).queryByRole('link')).not.toBeInTheDocument()
+    expect(screen.getByText(/kept for one year/)).toBeInTheDocument()
+  })
+
+  it('filters by type in the address bar and pages with the cursor', async () => {
+    const user = userEvent.setup()
+    const fetchFn = mockApi(signedIn({ 'GET /api/admin/activity': () => jsonResponse(200, FEED) }))
+    open('/admin/activity')
+    await screen.findByRole('list', { name: 'Activity, newest first' }, { timeout: 3000 })
+    expect(lastQuery(fetchFn, 'GET /api/admin/activity').get('type')).toBeNull()
+
+    await user.selectOptions(screen.getByLabelText('Show'), 'signed_in')
+    await waitFor(() => expect(lastQuery(fetchFn, 'GET /api/admin/activity').get('type')).toBe('signed_in'))
+    expect(window.location.search).toBe('?type=signed_in')
+
+    await user.click(screen.getByRole('button', { name: /Next/ }))
+    await waitFor(() => expect(lastQuery(fetchFn, 'GET /api/admin/activity').get('cursor')).toBe('cursor-2'))
+    expect(lastQuery(fetchFn, 'GET /api/admin/activity').get('type')).toBe('signed_in')
+  })
+
+  it('shows one account from its page, and can go back to everyone', async () => {
+    const user = userEvent.setup()
+    const fetchFn = mockApi(signedIn({ 'GET /api/admin/activity': () => jsonResponse(200, { items: [], nextCursor: null }) }))
+    open(`/admin/users/${ACCOUNT_ID}`)
+    await screen.findByRole('heading', { name: 'Amina Bello' }, { timeout: 3000 })
+    const button = screen.getAllByRole('link', { name: 'Activity' }).find((l) => l.getAttribute('href').includes('userId='))
+    expect(button).toHaveAttribute('href', `/admin/activity?userId=${ACCOUNT_ID}`)
+    await user.click(button)
+    expect(await screen.findByText(/Showing activity of one account/)).toBeInTheDocument()
+    expect(lastQuery(fetchFn, 'GET /api/admin/activity').get('userId')).toBe(ACCOUNT_ID)
+    expect(screen.getByRole('heading', { name: 'No activity matches' })).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Show everyone' }))
+    await waitFor(() => expect(lastQuery(fetchFn, 'GET /api/admin/activity').get('userId')).toBeNull())
+    expect(window.location.search).toBe('')
+    expect(await screen.findByRole('heading', { name: 'No activity yet' })).toBeInTheDocument()
+  })
+
+  it('ignores filter values it does not know', async () => {
+    const fetchFn = mockApi(signedIn({ 'GET /api/admin/activity': () => jsonResponse(200, FEED) }))
+    open('/admin/activity?type=drop_tables&userId=not-an-id')
+    await screen.findByRole('list', { name: 'Activity, newest first' }, { timeout: 3000 })
+    const q = lastQuery(fetchFn, 'GET /api/admin/activity')
+    expect(q.get('type')).toBeNull()
+    expect(q.get('userId')).toBeNull()
   })
 })

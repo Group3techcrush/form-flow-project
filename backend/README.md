@@ -51,7 +51,7 @@ Read from environment variables and validated at startup. The npm scripts also l
 | `SHUTDOWN_TIMEOUT_MS` | Grace period for in flight requests on shutdown | `10000` |
 | `SESSION_TTL_HOURS` | Admin console: how long a sign in lasts (1 to 168) | `8` |
 | `SESSION_COOKIE_SECURE` | Admin console: `auto` (Secure cookie over HTTPS), `true` or `false` | `auto` |
-| `LOGIN_RATE_LIMIT_WINDOW_MS`, `LOGIN_RATE_LIMIT_MAX` | Failed admin sign ins allowed per client IP | `900000`, `10` |
+| `LOGIN_RATE_LIMIT_WINDOW_MS`, `LOGIN_RATE_LIMIT_MAX` | Failed username sign ins on `POST /api/admin/session` (scripts) allowed per client IP. Sign ins on `/login`, staff included, use the user sign in limit | `900000`, `10` |
 
 ## Structure
 

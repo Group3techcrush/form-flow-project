@@ -244,28 +244,35 @@ Do not run migrations backwards. Migrations are additive and backward compatible
 
 ## Admin console
 
-The admin console is at `http://<host>/admin`. Staff sign in there to see every message: who sent it, when, whether it came from a registered user or an anonymous visitor, that it was delivered, and whether it has been opened. Staff can mark messages as opened (one by one by opening them, or several at once with the check boxes and "Mark as opened"), export the filtered list as CSV, and manage end user accounts under "Users". The console has the violet accent and an "Admin console" badge, so it cannot be mistaken for a user's own dashboard. There is no sign up page for staff: staff accounts are managed from the command line on the server.
+The admin console is at `http://<host>/admin`. Staff sign in on the same page as users, `/login`, with their email (D-71), and are taken to the console (or to the `/admin` page they opened). They see every message: who sent it, when, whether it came from a registered user or an anonymous visitor, that it was delivered, and whether it has been opened. Staff can mark messages as opened (one by one by opening them, or several at once with the check boxes and "Mark as opened"), export the filtered list as CSV, manage end user accounts under "Users", and follow every account's activity under "Activity" (D-72). The console has the violet accent and an "Admin console" badge, so it cannot be mistaken for a user's own dashboard. There is no sign up page for staff: staff accounts are managed from the command line on the server.
 
 ### Create the first account
 
 ```bash
-dc exec backend node src/admin.js create <username>
+dc exec backend node src/admin.js create <username> <email>
 ```
 
-Type the password twice at the hidden prompt (at least 12 characters; nothing is shown while you type). Usernames are 3 to 64 characters: lowercase letters, digits, dot, underscore or hyphen. Then open `/admin` and sign in.
+Type the password twice at the hidden prompt (at least 12 characters; nothing is shown while you type). Usernames are 3 to 64 characters: lowercase letters, digits, dot, underscore or hyphen. The email is the sign in address. It must not belong to a user account or to another staff account: one address, one person. Then open `/login` and sign in with that email.
 
 ### Manage accounts
 
 | Task | Command |
 |---|---|
-| List accounts, with status and last sign in | `dc exec backend node src/admin.js list` |
+| List accounts, with email, status and last sign in | `dc exec backend node src/admin.js list` |
+| Give an account its sign in email, or change it | `dc exec backend node src/admin.js set-email <username> <email>` |
 | Set a new password (also signs that account out everywhere) | `dc exec backend node src/admin.js reset-password <username>` |
 | Block an account (ends its sessions at once) | `dc exec backend node src/admin.js disable <username>` |
 | Allow it again | `dc exec backend node src/admin.js enable <username>` |
 
 Run these from the project folder while the stack is up. For scripts, pipe the password on standard input instead of typing it: `printf '%s\n' "$NEW_PASSWORD" | dc exec -T backend node src/admin.js reset-password <username>`. Never pass a password as a command line argument.
 
-Without Docker: `cd backend && npm run admin -- create <username>` (uses `backend/.env`).
+Without Docker: `cd backend && npm run admin -- create <username> <email>` (uses `backend/.env`).
+
+Staff accounts made before sign in by email have no email and cannot sign in at `/login` until `set-email` gives them one; `list` shows them as "no email". After deploying this change, run `set-email` once for each existing staff account. Scripts can still sign in by username with `POST /api/admin/session`.
+
+### Activity
+
+"Activity" in the console lists every account's events, newest first: account created, signed in, password changed, signed out of one device or everywhere, message sent, and message opened by staff (with who opened it). Filter by event type, or open it from a user's page ("Activity") to see one account only. Only the event and its time are stored: no IP addresses or devices. Account events are kept for one year and deleted with the account.
 
 ### Settings
 
@@ -291,7 +298,7 @@ After changing them, run `dc up -d` to recreate the backend.
 
 ## User accounts
 
-Visitors register at `/register`; only signed in users can send a message (D-66). A signed in person has their own dashboard at `/dashboard`: their messages and whether staff have read them, their activity, and settings at `/account` (name, theme, time zone, password, sessions, account deletion). They only ever see their own data.
+Visitors register at `/register`; only signed in users can send a message (D-66). A signed in person has their own dashboard at `/dashboard`: their messages and whether staff have read them, and settings at `/account` (name, theme, time zone, password, sessions, account deletion). They only ever see their own data.
 
 ### Managing user accounts
 

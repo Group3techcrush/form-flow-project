@@ -3,6 +3,7 @@ import { AppError, ErrorCodes } from '../utils/errors.js';
 import { CSV_BOM, csvRow } from '../utils/csv.js';
 import {
   ID_PATTERN,
+  activityQuerySchema,
   bulkReadSchema,
   createUserSchema,
   emptyBodySchema,
@@ -51,7 +52,7 @@ function logUserChange(req, action, targetUserId, extra = {}) {
   req.log?.info({ action, adminId: req.principal.id, targetUserId, ...extra }, 'admin changed a user account');
 }
 
-export function createAdminController({ auth, submissions, users, cookie }) {
+export function createAdminController({ auth, submissions, users, activity, cookie }) {
   /** Change a user's active flag. Logged with the action and the two ids only, never names or emails. */
   async function setActive(req, res, active) {
     const id = userId(req);
@@ -119,6 +120,11 @@ export function createAdminController({ auth, submissions, users, cookie }) {
 
     async listUsers(req, res) {
       res.json(await users.list(parse(usersListQuerySchema, req.query)));
+    },
+
+    /** Every account's activity, newest first (D-72). Read only, so nothing is logged per view. */
+    async listActivity(req, res) {
+      res.json(await activity.list(parse(activityQuerySchema, req.query)));
     },
 
     async getUser(req, res) {

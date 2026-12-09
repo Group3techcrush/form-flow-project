@@ -66,13 +66,21 @@ export function useSession() {
   return useSyncExternalStore(subscribe, () => state, () => state)
 }
 
+/** Where each realm goes after signing in, and which paths belong to it. */
+const REALM_HOME = Object.freeze({
+  user: { home: '/dashboard', pattern: /^\/(dashboard|account)(\/|$)/ },
+  staff: { home: '/admin', pattern: /^\/admin(\/|$)/ },
+})
+
 /**
  * Where to go after signing in: the page the person asked for, if it is one
- * of ours. Anything else (another site, "//evil", a sign in page) gives the dashboard.
+ * of ours and belongs to the realm they signed in to. Anything else (another
+ * site, "//evil", a sign in page, the other realm's pages) gives the realm's home.
  */
-export function safeNext(next) {
-  if (typeof next !== 'string' || !next.startsWith('/') || next.startsWith('//') || next.includes('\\')) return '/dashboard'
+export function safeNext(next, realm = 'user') {
+  const { home, pattern } = REALM_HOME[realm] ?? REALM_HOME.user
+  if (typeof next !== 'string' || !next.startsWith('/') || next.startsWith('//') || next.includes('\\')) return home
   const path = next.split(/[?#]/)[0]
-  if (!/^\/(dashboard|account)(\/|$)/.test(path)) return '/dashboard'
+  if (!pattern.test(path)) return home
   return next
 }

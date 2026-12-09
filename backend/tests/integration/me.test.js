@@ -227,23 +227,18 @@ describe('/api/me/submissions', () => {
     expect((await me('/stats', bob.cookie)).body).toMatchObject({ total: 1, read: 0, averageSecondsToRead: null });
   });
 
-  it('lists recent activity: account events, sent messages and staff reads, but nothing about other people', async () => {
+  it('has no activity feed: it moved to the admin console (D-72)', async () => {
     const res = await me('/activity?limit=50', ada.cookie);
-    expect(res.status).toBe(200);
-    const types = new Set(res.body.items.map((i) => i.type));
-    for (const type of ['account_created', 'signed_in', 'submission_sent', 'submission_read']) expect(types).toContain(type);
-    const times = res.body.items.map((i) => i.at);
-    expect(times).toEqual([...times].sort().reverse());
-    expect(JSON.stringify(res.body)).not.toMatch(/staff|readBy|bob/i);
-    expect(res.body.items.filter((i) => i.submissionId).every((i) => adaIds.includes(i.submissionId))).toBe(true);
-    expect((await me('/activity?limit=3', ada.cookie)).body.items).toHaveLength(3);
+    expect(res.status).toBe(404);
+    expect(res.body.error.code).toBe('NOT_FOUND');
+    expect((await request(ctx.app).get('/api/admin/activity').set('Cookie', ada.cookie)).status).toBe(401);
   });
 });
 
 describe('who may call what', () => {
   it('requires a user session: no cookie, an admin cookie or a forged one all get 401', async () => {
     const forged = ada.cookie.replace(`${USER_COOKIE}=`, `${ADMIN_COOKIE}=`);
-    for (const path of ['/submissions', `/submissions/${MISSING_ID}`, '/stats', '/activity']) {
+    for (const path of ['/submissions', `/submissions/${MISSING_ID}`, '/stats']) {
       expect((await request(ctx.app).get(`/api/me${path}`)).status, path).toBe(401);
       expect((await me(path, adminCookie)).status, path).toBe(401);
       expect((await me(path, forged)).status, path).toBe(401);
@@ -398,7 +393,7 @@ describe('privacy and outages', () => {
       for (const [path, cookie] of [
         ['/api/me/submissions', userCookie],
         ['/api/me/stats', userCookie],
-        ['/api/me/activity', userCookie],
+        ['/api/admin/activity', staffCookie],
         ['/api/admin/users', staffCookie],
       ]) {
         const started = Date.now();

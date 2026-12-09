@@ -135,7 +135,8 @@ jobs:
           curl -fsS -b jar http://localhost/api/me/submissions | grep -q 'Signed in smoke test message.'
           test "$(api -X POST http://localhost/api/submissions -H 'Content-Type: application/json' -d '{"name":"","email":"bad"}')" = 400
           test "$(api 'http://localhost/api/me/stats?tz=UTC')" = 200
-          test "$(api http://localhost/api/me/activity)" = 200
+          test "$(api http://localhost/api/me/activity)" = 404       # the activity feed is for staff (D-72)
+          test "$(api http://localhost/api/admin/activity)" = 401
           test "$(api http://localhost/api/auth/sessions)" = 200
           # Preferences are saved on the account.
           test "$(api -X PATCH http://localhost/api/auth/me -H 'Content-Type: application/json' \
@@ -144,10 +145,27 @@ jobs:
           test "$(api -X PATCH http://localhost/api/auth/me -H 'Content-Type: application/json' -d '{"role":"admin"}')" = 400
           test "$(api -X POST http://localhost/api/auth/logout)" = 204
           test "$(api http://localhost/api/auth/me)" = 401
+      - name: Staff sign in on the shared page and read the activity feed
+        run: |
+          set -euo pipefail
+          api() { curl -s -o /dev/null -w '%{http_code}' -b staff -c staff -H 'Origin: http://localhost' "$@"; }
+          printf 'staff smoke passphrase 42\n' \
+            | docker compose -f docker-compose.yml exec -T backend node src/admin.js create ci_staff ci.staff@example.com
+          # One sign in page for everyone: a staff email gets a staff session (D-71).
+          curl -fsS -b staff -c staff -H 'Origin: http://localhost' -H 'Content-Type: application/json' \
+            -X POST http://localhost/api/auth/login -d '{"email":"ci.staff@example.com","password":"staff smoke passphrase 42"}' \
+            | grep -q '"realm":"staff"'
+          test "$(api http://localhost/api/admin/session)" = 200
+          test "$(api http://localhost/api/auth/me)" = 401          # a staff session is not a user session
+          curl -fsS -b staff 'http://localhost/api/admin/activity?type=signed_in' | grep -q 'ci.user@example.com'
+          # Nobody can register with a staff address, and the answer does not say so.
+          test "$(api -X POST http://localhost/api/auth/register -H 'Content-Type: application/json' \
+            -d '{"email":"ci.staff@example.com","displayName":"Copy","password":"smoke test passphrase 42"}')" = 202
+          test "$(api -X DELETE http://localhost/api/admin/session)" = 204
       - name: Dashboard pages are served by Nginx with a strict policy
         run: |
           set -euo pipefail
-          for path in /dashboard /dashboard/submissions/x /account /login /register /admin /admin/users; do
+          for path in /dashboard /dashboard/submissions/x /account /login /register /admin /admin/users /admin/activity; do
             headers=$(curl -fsS -D - -o page.html "http://localhost$path")
             grep -q '<div id="root">' page.html
             echo "$headers" | grep -qi '^cache-control: no-store'

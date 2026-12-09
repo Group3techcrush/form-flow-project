@@ -101,4 +101,13 @@ describe('routing', () => {
       expect(safeNext(bad), String(bad)).toBe('/dashboard')
     }
   })
+
+  it('sends staff only to admin console pages, never to a user page or another site (D-71)', () => {
+    expect(safeNext('/admin/users?status=active', 'staff')).toBe('/admin/users?status=active')
+    expect(safeNext('/admin', 'staff')).toBe('/admin')
+    for (const bad of [null, '', '/dashboard', '/account', '/administrator', '//evil.example', '/\\evil.example', 'https://evil.example/admin']) {
+      expect(safeNext(bad, 'staff'), String(bad)).toBe('/admin')
+    }
+    expect(safeNext('/dashboard', 'unknown realm')).toBe('/dashboard')
+  })
 })

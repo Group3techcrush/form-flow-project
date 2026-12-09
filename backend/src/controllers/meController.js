@@ -1,7 +1,7 @@
 import { AppError, ErrorCodes } from '../utils/errors.js';
 import { zodIssuesToDetails } from '../validation/details.js';
 import { ID_PATTERN } from '../validation/ids.js';
-import { meActivityQuerySchema, meListQuerySchema, meStatsQuerySchema } from '../validation/meSchemas.js';
+import { meListQuerySchema, meStatsQuerySchema } from '../validation/meSchemas.js';
 
 function parse(schema, value) {
   const parsed = schema.safeParse(value ?? {});
@@ -38,11 +38,6 @@ export function createMeController({ dashboard }) {
     async stats(req, res) {
       const { tz, weeks } = parse(meStatsQuerySchema, req.query);
       res.json(await dashboard.stats({ userId: req.principal.id, timeZone: tz, weeks }));
-    },
-
-    async activity(req, res) {
-      const { limit } = parse(meActivityQuerySchema, req.query);
-      res.json(await dashboard.activity({ userId: req.principal.id, limit }));
     },
   };
 }

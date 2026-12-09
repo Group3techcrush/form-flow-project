@@ -8,6 +8,7 @@ import { createUserDashboardService } from '../services/userDashboardService.js'
 /**
  * The signed in user's dashboard API, mounted at /api/me. Read only: every
  * route needs a user session (an admin session is not one) and a capability.
+ * The activity feed moved to the admin console (GET /api/admin/activity, D-72).
  */
 export function createMeRouter({ db, auth }) {
   const router = Router();
@@ -20,7 +21,6 @@ export function createMeRouter({ db, auth }) {
   router.route('/submissions').get(...can(Capabilities.OWN_SUBMISSIONS_READ), me.listSubmissions).all(readOnly);
   router.route('/submissions/:id').get(...can(Capabilities.OWN_SUBMISSIONS_READ), me.getSubmission).all(readOnly);
   router.route('/stats').get(...can(Capabilities.OWN_STATS_READ), me.stats).all(readOnly);
-  router.route('/activity').get(...can(Capabilities.OWN_ACTIVITY_READ), me.activity).all(readOnly);
 
   return router;
 }

@@ -3,6 +3,7 @@ import { hashPassword } from '../auth/password.js';
 import { PgCodes, pgCode } from '../db/errors.js';
 import { submissions, userEvents, userSessions, users } from '../db/schema.js';
 import { encodeCursor } from '../utils/cursor.js';
+import { isStaffEmail } from './adminAuthService.js';
 import { escapeLike } from './adminSubmissionService.js';
 
 /** What staff see of an end user account. Never the password hash. */
@@ -19,7 +20,7 @@ export function toAdminUser(row) {
   };
 }
 
-/** A taken email address: the unique index on users.email refused the change. */
+/** A taken email address: another account, or a staff member (D-71), already uses it. */
 export class EmailTakenError extends Error {
   constructor() {
     super('Email already in use');
@@ -93,6 +94,7 @@ export function createAdminUserService({ db, now = () => new Date() }) {
       const at = now();
       try {
         const id = await q().transaction(async (tx) => {
+          if (await isStaffEmail(tx, email)) throw new EmailTakenError();
           const [row] = await tx
             .insert(users)
             .values({ email, displayName, passwordHash, active, createdAt: at, updatedAt: at })
@@ -118,6 +120,9 @@ export function createAdminUserService({ db, now = () => new Date() }) {
         const changed = await q().transaction(async (tx) => {
           const [current] = await tx.select({ email: users.email }).from(users).where(eq(users.id, id)).limit(1).for('update');
           if (!current) return false;
+          if (changes.email !== undefined && changes.email !== current.email && (await isStaffEmail(tx, changes.email))) {
+            throw new EmailTakenError();
+          }
           const set = { ...changes, updatedAt: at };
           if (changes.email !== undefined && changes.email !== current.email) set.emailVerifiedAt = null;
           await tx.update(users).set(set).where(eq(users.id, id));

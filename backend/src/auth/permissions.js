@@ -15,7 +15,6 @@ export const Capabilities = Object.freeze({
   OWN_SUBMISSIONS_CREATE: 'submissions:create:own',
   OWN_SUBMISSIONS_READ: 'submissions:read:own',
   OWN_STATS_READ: 'stats:read:own',
-  OWN_ACTIVITY_READ: 'activity:read:own',
   // Staff.
   ANY_SUBMISSIONS_READ: 'submissions:read:any',
   SUBMISSIONS_MARK_READ: 'submissions:mark-read',
@@ -23,13 +22,15 @@ export const Capabilities = Object.freeze({
   GLOBAL_STATS_READ: 'stats:read:global',
   USERS_READ: 'users:read',
   USERS_MANAGE: 'users:manage',
+  // Every account's activity feed (D-72). Users no longer see a feed of their own.
+  ANY_ACTIVITY_READ: 'activity:read:any',
 });
 
 const C = Capabilities;
 
 const ROLE_CAPABILITIES = Object.freeze({
   [Realms.USER]: Object.freeze({
-    user: [C.OWN_SUBMISSIONS_CREATE, C.OWN_SUBMISSIONS_READ, C.OWN_STATS_READ, C.OWN_ACTIVITY_READ],
+    user: [C.OWN_SUBMISSIONS_CREATE, C.OWN_SUBMISSIONS_READ, C.OWN_STATS_READ],
   }),
   [Realms.STAFF]: Object.freeze({
     admin: [
@@ -39,6 +40,7 @@ const ROLE_CAPABILITIES = Object.freeze({
       C.GLOBAL_STATS_READ,
       C.USERS_READ,
       C.USERS_MANAGE,
+      C.ANY_ACTIVITY_READ,
     ],
   }),
 });

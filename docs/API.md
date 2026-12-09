@@ -268,7 +268,7 @@ Rules for every admin route:
 
 | Method and path | Purpose |
 |---|---|
-| `POST /api/admin/session` | Sign in |
+| `POST /api/admin/session` | Sign in by username (scripts; people use `POST /api/auth/login`) |
 | `GET /api/admin/session` | Who is signed in |
 | `DELETE /api/admin/session` | Sign out |
 | `GET /api/admin/stats` | Headline numbers and messages per day |
@@ -285,10 +285,13 @@ Rules for every admin route:
 | `DELETE /api/admin/users/<id>` | Delete an account (its messages are kept, unlinked) |
 | `POST /api/admin/users/<id>/deactivate` | Disable an account and end all its sessions |
 | `POST /api/admin/users/<id>/reactivate` | Enable an account again |
+| `GET /api/admin/activity` | Every account's activity, newest first |
 
-Each route needs a capability, checked on the server (`backend/src/auth/permissions.js`). The `admin` role has all of them: `stats:read:global`, `submissions:read:any`, `submissions:export`, `submissions:mark-read`, `users:read` and `users:manage`. A signed in admin without the capability gets `403 FORBIDDEN`.
+Each route needs a capability, checked on the server (`backend/src/auth/permissions.js`). The `admin` role has all of them: `stats:read:global`, `submissions:read:any`, `submissions:export`, `submissions:mark-read`, `users:read`, `users:manage` and `activity:read:any`. A signed in admin without the capability gets `403 FORBIDDEN`.
 
 ### `POST /api/admin/session`
+
+People sign in on the shared page with their email (`POST /api/auth/login`, D-71). This username sign in stays for scripts and for staff accounts that have no email yet.
 
 ```http
 POST /api/admin/session HTTP/1.1
@@ -301,7 +304,7 @@ Content-Type: application/json
 HTTP/1.1 200 OK
 Set-Cookie: ff_admin_session=<43 character token>; Max-Age=28800; Path=/api/admin; Expires=...; HttpOnly; SameSite=Strict
 
-{"user":{"username":"admin","role":"admin"},"expiresAt":"2026-12-07T19:55:22.141Z"}
+{"user":{"username":"admin","email":"admin@example.com","role":"admin"},"expiresAt":"2026-12-07T19:55:22.141Z"}
 ```
 
 The cookie also gets `Secure` when the request arrived over HTTPS (setting `SESSION_COOKIE_SECURE`). The username is not case sensitive. A wrong password, an unknown username and a disabled account all return the same answer:
@@ -314,7 +317,7 @@ Failed attempts are limited per IP (`LOGIN_RATE_LIMIT_MAX`, default 10 every 15 
 
 ### `GET /api/admin/session`
 
-`200 {"user":{"username":"admin","role":"admin"},"expiresAt":"..."}` or `401 UNAUTHORIZED`.
+`200 {"user":{"username":"admin","email":"admin@example.com","role":"admin"},"expiresAt":"..."}` or `401 UNAUTHORIZED`. `email` is `null` for an account made before staff signed in by email.
 
 ### `DELETE /api/admin/session`
 
@@ -396,7 +399,7 @@ The log line holds the admin's username and the two counts, never ids or message
 
 ## User accounts API
 
-Visitors need an account to send a message: `POST /api/submissions` answers `401` without a user session (D-66). User accounts are separate from staff accounts: their own tables (`users`, `user_sessions`), their own cookie, and neither kind of session is accepted by the other's endpoints.
+Visitors need an account to send a message: `POST /api/submissions` answers `401` without a user session (D-66). User accounts are separate from staff accounts: their own tables (`users`, `user_sessions`), their own cookie, and neither kind of session is accepted by the other's endpoints. Both sign in on the same page and the same endpoint, `POST /api/auth/login` (D-71); an email address belongs to a user or to a staff member, never both.
 
 Rules for every route under `/api/auth`:
 
@@ -417,7 +420,7 @@ Field rules:
 | Method and path | Signed in | Purpose | Success |
 |---|---|---|---|
 | `POST /api/auth/register` | No | Create an account | `202` |
-| `POST /api/auth/login` | No | Sign in | `200`, sets the cookie |
+| `POST /api/auth/login` | No | Sign in, users and staff | `200`, sets the user or the staff cookie |
 | `POST /api/auth/logout` | No | Sign out this browser | `204`, clears the cookie |
 | `GET /api/auth/me` | Yes | The signed in user | `200` |
 | `PATCH /api/auth/me` | Yes | Change display name, theme or time zone | `200` |
@@ -433,7 +436,7 @@ Field rules:
 {"email":"ada@example.com","displayName":"Ada Lovelace","password":"correct horse battery staple"}
 ```
 
-Always `202` with the same body, whether or not the address was already registered, so the endpoint cannot be used to find out who has an account. An existing account is never changed. The work done (one password hash) is the same in both cases, so timing does not tell either.
+Always `202` with the same body, whether or not the address was already registered (as a user or as a staff member), so the endpoint cannot be used to find out who has an account. An existing account is never changed, and no user account is created for a staff address. The work done (one password hash) is the same in both cases, so timing does not tell either.
 
 ```json
 {"message":"If this email is not already registered, your account has been created. You can now sign in."}
@@ -447,9 +450,21 @@ Errors: `400 VALIDATION_ERROR` with field details, `429 RATE_LIMITED` beyond `RE
 {"email":"ada@example.com","password":"correct horse battery staple"}
 ```
 
+The one sign in for everyone (D-71). The address is checked against the active staff accounts first, then the user accounts, and `realm` says which one matched.
+
+A user gets the user cookie `ff_user_session`:
+
 ```json
-{"user":{"id":"019af2...","email":"ada@example.com","displayName":"Ada Lovelace","role":"user","emailVerifiedAt":null,"theme":"system","timeZone":"UTC","createdAt":"2026-12-08T09:10:11.000Z"},"expiresAt":"2026-12-09T09:10:11.000Z","emailVerificationEnabled":false}
+{"realm":"user","user":{"id":"019af2...","email":"ada@example.com","displayName":"Ada Lovelace","role":"user","emailVerifiedAt":null,"theme":"system","timeZone":"UTC","createdAt":"2026-12-08T09:10:11.000Z"},"expiresAt":"2026-12-09T09:10:11.000Z","emailVerificationEnabled":false}
 ```
+
+A staff member gets the staff cookie `ff_admin_session` instead, exactly as from `POST /api/admin/session`, and no user cookie:
+
+```json
+{"realm":"staff","user":{"username":"admin","email":"admin@example.com","role":"admin"},"expiresAt":"2026-12-08T17:10:11.000Z"}
+```
+
+A failed sign in checks a password hash for both kinds of account, so the time taken does not tell whether the address belongs to staff, a user or nobody. A staff account without an email cannot sign in here until `node src/admin.js set-email` gives it one.
 
 A new session token is issued at every sign in, and a session the browser already held ends. Expired sessions of all users are deleted at the same time. Unknown email, wrong password and disabled account all give the same answer: `401 INVALID_CREDENTIALS` "Incorrect email or password". Failed attempts are limited per IP (`USER_LOGIN_RATE_LIMIT_MAX`, default 5 every 15 minutes); successful sign ins do not count.
 
@@ -506,7 +521,6 @@ The signed in user's own data, under `/api/me`. Every route is `GET` only (`405`
 | `GET /api/me/submissions` | `submissions:read:own` | The user's messages, newest first |
 | `GET /api/me/submissions/<id>` | `submissions:read:own` | One of the user's messages |
 | `GET /api/me/stats` | `stats:read:own` | Totals, time until read, messages per week |
-| `GET /api/me/activity` | `activity:read:own` | Recent activity |
 
 ### `GET /api/me/submissions`
 
@@ -540,15 +554,7 @@ Pages are keyset based: pass `nextCursor` back as `cursor` until it is `null`. M
 
 Weeks run Monday to Sunday in the given time zone (default `UTC`, 12 weeks, oldest first). `averageSecondsToRead` is `null` until a message has been read. `tz` follows the same rules as the admin stats: IANA names only.
 
-### `GET /api/me/activity?limit=<1 to 50>`
-
-```json
-{"items":[{"type":"submission_read","at":"2026-12-08T11:02:13.120Z","submissionId":"019af2..."},
-  {"type":"signed_in","at":"2026-12-08T09:29:51.004Z"},
-  {"type":"submission_sent","at":"2026-12-08T09:30:00.000Z","submissionId":"019af2..."}]}
-```
-
-Newest first, default 20. Types: `submission_sent`, `submission_read` (staff opened the message), `account_created`, `signed_in`, `password_changed`, `session_revoked`, `signed_out_everywhere`. Account events are kept for 365 days.
+There is no `/api/me/activity` any more (`404`): the activity feed is for staff, `GET /api/admin/activity` (D-72).
 
 ## Admin user management
 
@@ -593,7 +599,35 @@ Body `{"password"}` following the password policy. Replaces the password, ends e
 
 No body. Deletes the account with its sessions and activity (cascade). Its messages stay for staff with `userId` set to `null`, exactly as when people delete their own account. Answers `204`, then `404` for the same id. The cross site check applies.
 
+Creating an account, or changing its email, with an address that belongs to a staff member answers `409 CONFLICT` on `email`, as for a taken address.
+
 All four answer `401` without a staff session (a user session is not one) and `403` for a cross site request, and each change is logged with the action (`user.create`, `user.update`, `user.password_reset`, `user.delete`), the admin's id and the account's id only.
+
+## Activity feed
+
+### `GET /api/admin/activity`
+
+Every account's activity in one list, newest first (D-72). Needs `activity:read:any`. `GET` only.
+
+| Parameter | Values | Default |
+|---|---|---|
+| `userId` | One account's id | everyone |
+| `type` | `account_created`, `signed_in`, `password_changed`, `session_revoked`, `signed_out_everywhere`, `submission_sent` or `submission_read` | every type |
+| `limit` | 1 to 100 | `25` |
+| `cursor` | The `nextCursor` of the previous page | none |
+
+```json
+{"items":[
+  {"key":"019af2...:read","type":"submission_read","at":"2026-12-08T11:02:13.120Z",
+   "user":{"id":"019af1...","email":"ada@example.com","displayName":"Ada Lovelace"},"submissionId":"019af2...","readBy":"admin"},
+  {"key":"019af2...:sent","type":"submission_sent","at":"2026-12-08T09:30:00.000Z",
+   "user":{"id":"019af1...","email":"ada@example.com","displayName":"Ada Lovelace"},"submissionId":"019af2..."},
+  {"key":"019af2...","type":"signed_in","at":"2026-12-08T09:29:51.004Z",
+   "user":{"id":"019af1...","email":"ada@example.com","displayName":"Ada Lovelace"}}],
+ "nextCursor":"eyJ0Ijoi..."}
+```
+
+The account events come from `user_events`; `submission_sent` and `submission_read` come from the messages themselves (when they were sent, and when staff first opened them, with `readBy`). `key` is unique within the feed. A message sent before sign in was required has `"user":null` and the sender's `senderName`. Pages are keyset based, so new activity never causes repeats or gaps. Account events are kept for 365 days, and they are deleted with the account. Nothing about where people were or which device they used is stored or returned.
 
 ## Out of scope
 
@@ -617,13 +651,13 @@ PostgreSQL database `formflow`, table `submissions`:
 
 `user_id` (uuid, nullable): the account that sent the message, set only from a signed in session. It becomes empty when that account is deleted (ON DELETE SET NULL). Index `submissions_user_id_created_at_id_idx` (`user_id, created_at DESC, id DESC`).
 
-Columns not listed cannot be written. Indexes: `submissions_created_at_id_idx` (`created_at DESC, id DESC`, serves the admin list in both orders) and `submissions_email_created_at_idx` (`email, created_at DESC`).
+Columns not listed cannot be written. Indexes: `submissions_created_at_id_idx` (`created_at DESC, id DESC`, serves the admin list in both orders), `submissions_email_created_at_idx` (`email, created_at DESC`) and `submissions_read_at_id_idx` (`read_at DESC, id DESC` where `read_at` is set, for the activity feed).
 
 The admin console uses two more tables:
 
 | Table | Columns | Keys and indexes |
 |---|---|---|
-| `admin_users` | `id`, `username` (lowercase, 3 to 64 characters), `password_hash` (scrypt, never returned by any API), `role` (`admin`), `active`, `last_login_at`, `created_at`, `updated_at` | `admin_users_username_key` (unique) |
+| `admin_users` | `id`, `username` (lowercase, 3 to 64 characters), `email` (nullable, lowercase, at most 254, the sign in address), `password_hash` (scrypt, never returned by any API), `role` (`admin`), `active`, `last_login_at`, `created_at`, `updated_at` | `admin_users_username_key` and `admin_users_email_key` (unique), check `admin_users_email_check` |
 | `admin_sessions` | `id`, `token_hash` (SHA-256 of the cookie token), `user_id`, `expires_at`, `last_seen_at`, `created_at` | `admin_sessions_token_hash_key` (unique), foreign key to `admin_users` with ON DELETE CASCADE, indexes on `user_id` and `expires_at` |
 
 User accounts use two more tables:
@@ -632,6 +666,6 @@ User accounts use two more tables:
 |---|---|---|
 | `users` | `id`, `email` (lowercase, at most 254), `display_name` (2 to 100, trimmed), `password_hash` (scrypt, never returned), `role` (`user`), `active`, `email_verified_at`, `theme` (`system`, `light` or `dark`), `time_zone` (IANA name shape, at most 64), `last_login_at`, `created_at`, `updated_at` | `users_email_key` (unique), checks `users_theme_check` and `users_time_zone_check` |
 | `user_sessions` | `id`, `token_hash` (SHA-256 of the cookie token), `user_id`, `user_agent_label` (browser and OS family only), `created_at`, `last_seen_at`, `expires_at` | `user_sessions_token_hash_key` (unique), foreign key to `users` with ON DELETE CASCADE, indexes on `user_id` and `expires_at` |
-| `user_events` | `id`, `user_id`, `type` (one of the account event types listed under activity), `created_at`. No other data | Foreign key to `users` with ON DELETE CASCADE, index on (`user_id`, `created_at DESC`, `id DESC`) |
+| `user_events` | `id`, `user_id`, `type` (one of the account event types listed under the activity feed), `created_at`. No other data | Foreign key to `users` with ON DELETE CASCADE, indexes on (`user_id`, `created_at DESC`, `id DESC`) and (`created_at DESC`, `id DESC`) for the staff feed |
 
 Applied migrations are recorded in `drizzle.__drizzle_migrations`.
