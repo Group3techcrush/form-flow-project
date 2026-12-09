@@ -12,6 +12,13 @@ umask 022
 
 dc() { docker compose -f docker-compose.yml -f docker-compose.https.yml "$@"; }
 
+# One deploy at a time, whether started by hand or by GitHub Actions.
+exec 9> "${HOME}/.formflow-deploy.lock"
+if ! flock -n 9; then
+  echo "Another deploy is running. Wait for it to finish, then try again."
+  exit 75
+fi
+
 [ -f .env ] || { echo "No .env yet. Create it first: scripts/make-server-env.sh <site address>"; exit 1; }
 site=$(sed -n 's/^SITE_ADDRESS=//p' .env | tail -n 1)
 [ -n "$site" ] || { echo "SITE_ADDRESS is empty in .env."; exit 1; }
@@ -41,7 +48,7 @@ if grep -qx postgres <<< "$(dc ps --status running --services)"; then
     echo "The backup $file looks wrong, so nothing was deployed."
     exit 1
   fi
-  echo "   Saved $file"
+  echo "   Saved $file (all backups: $(du -sh backups | cut -f1), disk free: $(df -h --output=avail . | tail -n 1 | tr -d ' '))"
 else
   echo "2. No running database yet (first deploy), so there is nothing to back up."
 fi
