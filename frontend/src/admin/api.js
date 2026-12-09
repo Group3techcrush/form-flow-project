@@ -1,10 +1,11 @@
 import { apiRequest } from '../api/client.js'
 
-/** Admin console API. Same origin, session cookie sent automatically (credentials: same-origin). */
+/**
+ * Admin console API. Same origin, session cookie sent automatically (credentials: same-origin).
+ * Staff sign in on the shared /login page (POST /api/auth/login, DECISIONS D-71).
+ */
 
 export const getSession = (options) => apiRequest('/api/admin/session', options)
-export const signIn = (username, password, options) =>
-  apiRequest('/api/admin/session', { method: 'POST', body: { username, password }, ...options })
 export const signOut = () => apiRequest('/api/admin/session', { method: 'DELETE' })
 
 export const getStats = (timeZone, options) => apiRequest(`/api/admin/stats?${new URLSearchParams({ tz: timeZone })}`, options)
@@ -71,8 +72,6 @@ export const setUserActive = (id, active, options) =>
 /** Plain language text for admin console failures. */
 export function adminErrorMessage(error) {
   switch (error?.code) {
-    case 'INVALID_CREDENTIALS':
-      return 'Incorrect username or password.'
     case 'RATE_LIMITED':
       return 'Too many attempts. Please wait a few minutes and try again.'
     case 'SERVICE_UNAVAILABLE':
@@ -90,4 +89,14 @@ export function adminErrorMessage(error) {
     default:
       return 'Something went wrong. Please try again.'
   }
+}
+
+/** Every account's activity, newest first, keyset paged (D-72). */
+export function listActivity({ userId, type, cursor, limit = 25 } = {}, options) {
+  const params = new URLSearchParams()
+  if (userId) params.set('userId', userId)
+  if (type) params.set('type', type)
+  if (cursor) params.set('cursor', cursor)
+  params.set('limit', String(limit))
+  return apiRequest(`/api/admin/activity?${params}`, options)
 }

@@ -41,14 +41,23 @@ const userRoutes = {
     jsonResponse(200, { total: 1, read: 1, unread: 0, averageSecondsToRead: 34_200, weekly: [{ weekStart: '2026-11-30', count: 1 }], timeZone: 'UTC' }),
   'GET /api/me/submissions': () => jsonResponse(200, { items: [MSG], nextCursor: null }),
   [`GET /api/me/submissions/${MSG.id}`]: () => jsonResponse(200, { item: MSG }),
-  'GET /api/me/activity': () => jsonResponse(200, { items: [{ type: 'submission_read', at: '2026-12-07T09:00:00.000Z', submissionId: MSG.id }] }),
   'GET /api/auth/sessions': () =>
     jsonResponse(200, {
       items: [{ id: 's1', userAgentLabel: 'Chrome on Linux', createdAt: '2026-12-08T09:00:00.000Z', lastSeenAt: '2026-12-08T10:00:00.000Z', expiresAt: '2026-12-09T09:00:00.000Z', current: true }],
     }),
 }
+const ADA = { id: ACCOUNT_ID, email: USER.email, displayName: USER.displayName }
 const adminRoutes = {
-  'GET /api/admin/session': () => jsonResponse(200, { user: { username: 'admin', role: 'admin' } }),
+  'GET /api/admin/session': () => jsonResponse(200, { user: { username: 'admin', email: 'admin@example.com', role: 'admin' } }),
+  'GET /api/admin/activity': () =>
+    jsonResponse(200, {
+      items: [
+        { key: 'e1', type: 'signed_in', at: '2026-12-07T10:00:00.000Z', user: ADA },
+        { key: `${MSG.id}:read`, type: 'submission_read', at: '2026-12-07T09:00:00.000Z', user: ADA, submissionId: MSG.id, readBy: 'admin' },
+        { key: 'm2:sent', type: 'submission_sent', at: '2026-11-01T09:00:00.000Z', user: null, submissionId: 'm2', senderName: 'Old Visitor' },
+      ],
+      nextCursor: 'next',
+    }),
   'GET /api/admin/stats': () =>
     jsonResponse(200, {
       total: 1,
@@ -131,7 +140,6 @@ describe('user dashboard', () => {
     ['/dashboard/submissions', 'My messages'],
     [`/dashboard/submissions/${MSG.id}`, 'Message'],
     ['/dashboard/new', 'New message'],
-    ['/dashboard/activity', 'Activity'],
     ['/account', 'Account settings'],
   ])('%s', async (path, heading) => {
     mockApi(userRoutes)
@@ -161,7 +169,7 @@ describe('user dashboard', () => {
 })
 
 describe('admin console', () => {
-  it('sign in with an error', async () => {
+  it('the shared sign in page, reached from /admin, with an error', async () => {
     mockApi({ 'GET /api/admin/session': UNAUTHORIZED })
     open('/admin')
     await userEvent.setup().click(await screen.findByRole('button', { name: 'Sign in' }, { timeout: 3000 }))
@@ -174,6 +182,7 @@ describe('admin console', () => {
     ['/admin/submissions', 'Messages'],
     ['/admin/users', 'Users'],
     [`/admin/users/${ACCOUNT_ID}`, 'User'],
+    ['/admin/activity', 'Activity'],
   ])('%s', async (path, heading) => {
     mockApi(adminRoutes)
     open(path)

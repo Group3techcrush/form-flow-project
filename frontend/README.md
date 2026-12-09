@@ -54,10 +54,10 @@ src/
   utils/format.js            Dates in a chosen time zone, relative times, durations, previews
   user/                      Sign in, registration and the user dashboard (/dashboard, /account)
     session.js, api.js       Session store and /api/auth, /api/me calls
-    pages/                   Overview, Submissions, SubmissionDetail, NewMessage, Activity, Account
+    pages/                   Overview, Submissions, SubmissionDetail, NewMessage, Account
   admin/                     Admin console (/admin)
     api.js, parts.jsx        /api/admin calls; message panel, badges, pager
-    pages/                   Overview, Submissions, Users, UserDetail
+    pages/                   Overview, Submissions, Users, UserDetail, Activity
   dev/Gallery.jsx            Component gallery at /dev/ui, development builds only
 ```
 
@@ -75,19 +75,20 @@ Sending a message needs an account (D-66): the public page links to sign in and 
 1. `/dashboard`: greeting, numbers (sent, unread by staff, read, average time until read), a weekly chart and the latest five messages.
 2. `/dashboard/submissions` and `/dashboard/submissions/<id>`: search, status and date filters in the address bar, keyset paging, and the full message with its time in the person's time zone, delivery and read status.
 3. `/dashboard/new`: the contact form prefilled with the person's name and email; the confirmation links to the new message.
-4. `/dashboard/activity` and `/account` (name, theme, time zone, password, sessions, delete account).
+4. `/account` (name, theme, time zone, password, sessions, delete account).
 
 Going to a dashboard page without a session leads to `/login`, then back.
 
 ## Admin console
 
-Open `/admin`. The page checks the staff session and shows either the sign in form or the console (violet accent, "Admin console" badge). Staff accounts are created on the server (see `docs/RUNBOOK.md`).
+Open `/admin`. The page checks the staff session and shows the console (violet accent, "Admin console" badge), or sends the person to the shared `/login?next=/admin...` (D-71). `/login` answers with the realm: staff go to the `/admin` page they asked for (only `/admin` paths are accepted), users to their dashboard. Staff accounts are created on the server (see `docs/RUNBOOK.md`).
 
 1. Overview: new today, unread, total, registered users, average time until read; a 14 day trend; latest unread messages; quick filters.
 2. Messages: search, status, sender, account, date range and order filters kept in the address bar; paging; CSV export of the current filter; refresh every minute; select new messages and "Mark as opened". Selecting a sender opens the full message in a side panel and records it as opened.
 3. Users: search and filter accounts; open one for its details and message history; deactivate or reactivate behind a confirmation.
+4. Activity (D-72): every account's events newest first, filtered by type or by account (`?userId=`), keyset paged; each row links to the account.
 
-If the session expires, the console returns to the sign in page with a notice.
+If the session expires, the console sends the person to `/login` with a notice, and back to the same page after signing in. Signing out goes to `/login` without a return address.
 
 ## Docker and Nginx
 

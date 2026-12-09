@@ -73,6 +73,9 @@ export default function UserDetail({ params }) {
                 <Button variant="secondary" size="sm" icon={<Icon name="key" size={16} />} onClick={() => setDialog('password')}>
                   Set new password
                 </Button>
+                <ButtonLink to={`/admin/activity?userId=${params.id}`} variant="secondary" size="sm" icon={<Icon name="activity" size={16} />}>
+                  Activity
+                </ButtonLink>
               </>
             }
           >

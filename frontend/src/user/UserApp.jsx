@@ -6,7 +6,6 @@ import { matchPath, navigate, useLocation } from '../router/router.js'
 import { AppShell } from '../shell/AppShell.jsx'
 import { signOut, updateProfile } from './api.js'
 import Account from './pages/Account.jsx'
-import Activity from './pages/Activity.jsx'
 import NewMessage from './pages/NewMessage.jsx'
 import Overview from './pages/Overview.jsx'
 import SubmissionDetail from './pages/SubmissionDetail.jsx'
@@ -17,7 +16,6 @@ const USER_NAV = Object.freeze([
   { to: '/dashboard', label: 'Overview', icon: 'home', exact: true },
   { to: '/dashboard/submissions', label: 'My messages', icon: 'inbox' },
   { to: '/dashboard/new', label: 'New message', icon: 'plus' },
-  { to: '/dashboard/activity', label: 'Activity', icon: 'activity' },
   { to: '/account', label: 'Account', icon: 'user' },
 ])
 
@@ -27,7 +25,6 @@ const ROUTES = [
   { path: '/dashboard/submissions', title: 'My messages', crumbs: [HOME], Page: Submissions },
   { path: '/dashboard/submissions/:id', title: 'Message', crumbs: [HOME, { to: '/dashboard/submissions', label: 'My messages' }], Page: SubmissionDetail },
   { path: '/dashboard/new', title: 'New message', crumbs: [HOME], Page: NewMessage },
-  { path: '/dashboard/activity', title: 'Activity', crumbs: [HOME], Page: Activity },
   { path: '/account', title: 'Account settings', crumbs: [HOME], Page: Account },
 ]
 

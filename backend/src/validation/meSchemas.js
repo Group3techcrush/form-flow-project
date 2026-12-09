@@ -28,6 +28,3 @@ export const meStatsQuerySchema = z.strictObject({
   tz: timeZoneField,
   weeks: limitField(STATS_WEEKS_MAX, 12),
 });
-
-/** GET /api/me/activity */
-export const meActivityQuerySchema = z.strictObject({ limit: limitField(ME_PAGE_MAX, 20) });

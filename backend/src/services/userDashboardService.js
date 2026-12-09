@@ -1,6 +1,6 @@
 import { and, avg, count, desc, eq, gte, ilike, isNotNull, isNull, lte, sql } from 'drizzle-orm';
 import { PgCodes, pgCode } from '../db/errors.js';
-import { submissions, userEvents } from '../db/schema.js';
+import { submissions } from '../db/schema.js';
 import { toUserSubmission } from '../models/submission.js';
 import { encodeCursor } from '../utils/cursor.js';
 import { AppError, ErrorCodes } from '../utils/errors.js';
@@ -111,41 +111,6 @@ export function createUserDashboardService({ db, now = () => new Date() }) {
         timeZone,
         generatedAt: at.toISOString(),
       };
-    },
-
-    /**
-     * Recent activity, newest first: account events plus "you sent a message"
-     * and "staff read your message". Each source contributes at most `limit`
-     * rows, which is enough to fill the newest `limit` after merging.
-     */
-    async activity({ userId, limit }) {
-      const [events, sent, read] = await Promise.all([
-        q()
-          .select({ type: userEvents.type, at: userEvents.createdAt, id: userEvents.id })
-          .from(userEvents)
-          .where(eq(userEvents.userId, userId))
-          .orderBy(desc(userEvents.createdAt), desc(userEvents.id))
-          .limit(limit),
-        q()
-          .select({ submissionId: submissions.id, at: submissions.createdAt })
-          .from(submissions)
-          .where(own(userId))
-          .orderBy(desc(submissions.createdAt), desc(submissions.id))
-          .limit(limit),
-        q()
-          .select({ submissionId: submissions.id, at: submissions.readAt })
-          .from(submissions)
-          .where(and(own(userId), isNotNull(submissions.readAt)))
-          .orderBy(desc(submissions.readAt), desc(submissions.id))
-          .limit(limit),
-      ]);
-      const items = [
-        ...events.map((e) => ({ type: e.type, at: e.at })),
-        ...sent.map((s) => ({ type: 'submission_sent', at: s.at, submissionId: s.submissionId })),
-        ...read.map((s) => ({ type: 'submission_read', at: s.at, submissionId: s.submissionId })),
-      ];
-      items.sort((a, b) => b.at - a.at);
-      return { items: items.slice(0, limit).map((item) => ({ ...item, at: item.at.toISOString() })) };
     },
   };
 }

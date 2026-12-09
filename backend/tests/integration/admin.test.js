@@ -45,7 +45,7 @@ describe('admin sign in', () => {
   it('signs in, sets a hardened session cookie and never caches the response', async () => {
     const { res } = await signIn();
     expect(res.status).toBe(200);
-    expect(res.body.user).toEqual({ username: 'admin', role: 'admin' });
+    expect(res.body.user).toEqual({ username: 'admin', email: null, role: 'admin' });
     expect(Date.parse(res.body.expiresAt)).toBeGreaterThan(Date.now() + 7 * HOUR);
     expect(res.headers['cache-control']).toBe('no-store');
 

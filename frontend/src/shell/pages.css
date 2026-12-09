@@ -192,6 +192,30 @@
   font-size: var(--text-sm);
   white-space: nowrap;
 }
+.activity__text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.activity__what {
+  font-weight: 600;
+}
+.activity__who {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-2);
+  min-width: 0;
+}
+.activity__email {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.activity__link {
+  font-size: var(--text-sm);
+  justify-self: start;
+}
 
 .account-grid {
   display: grid;

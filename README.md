@@ -62,11 +62,13 @@ Stop with `docker compose down`. **Never add `-v`**: that deletes the database v
 
 Staff read and track messages at http://localhost/admin (or your `HTTP_PORT`). It shows who sent each message, the exact date and time it arrived, that it was delivered, and whether it has been opened and by whom. It also has search, status and date filters, a messages per day chart, and CSV export.
 
-There is no sign up page. Create the first account on the server, then sign in:
+There is no sign up page for staff. Create the first account on the server with a username and the email it signs in with, then sign in at `/login` like everyone else (staff are taken to the console):
 
 ```bash
-docker compose exec backend node src/admin.js create admin    # asks for the password twice (hidden)
+docker compose exec backend node src/admin.js create admin admin@example.com    # asks for the password twice (hidden)
 ```
+
+The console also has an Activity page: every account's sign ins, account changes and messages, newest first.
 
 Managing accounts (reset a password, disable, list) is in [docs/RUNBOOK.md](docs/RUNBOOK.md#admin-console). The admin API is in [docs/API.md](docs/API.md#admin-api).
 

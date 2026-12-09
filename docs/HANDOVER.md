@@ -41,18 +41,19 @@ The later PostgreSQL, user-account, dashboard, admin-console and CI updates are 
 
 ### Admin console (added 2026-12-07)
 
-1. Staff console at `/admin` with sign-in. Accounts are created on the server only (`docker compose exec backend node src/admin.js create <username>`); there is no public sign-up.
+1. Staff console at `/admin`. Staff sign in on the same `/login` page as users, with their email (D-71), and are taken to the console. Accounts are created on the server only (`docker compose exec backend node src/admin.js create <username> <email>`); there is no public sign-up.
 2. For every message: sender name and email, whether the sender is a registered user or anonymous visitor, exact received date and time in the viewer's time zone with UTC, delivery status, and whether it has been opened, by whom and when.
 3. Overview (rebuilt 2026-12-08 on the shared design system): new today, unread, total, registered users and average time until read; a 14-day trend; latest unread messages; quick filters.
 4. Messages: search, status, sender, account and date filters kept in the address bar, paging, CSV export (keyset batches, 10,000-row cap), automatic refresh every minute, and bulk "Mark as opened".
-5. Users: full account management. List and search accounts, create one, open one with counts and message history, edit name and email, set a new password, deactivate or reactivate, and delete with email confirmation. Deactivation, password changes and deletion sign the person out everywhere.
-6. Security: scrypt passwords, server-side sessions in `HttpOnly`, `SameSite=Strict` cookies (only a hash is stored), rate-limited sign-in, one answer for every failed sign-in, cross-site requests refused, no caching or search indexing of admin pages, and no update or delete of messages.
-7. Works on phones down to 320 px: tables become cards and the message panel fills the screen. Follows the light or dark theme; the violet accent and "Admin console" badge distinguish it from the user dashboard.
+5. Activity (D-72): every account's sign ins, account changes, messages sent and messages opened by staff, newest first, filterable by account and event type. Each user page links to that account's activity.
+6. Users: full account management. List and search accounts, create one, open one with counts and message history, edit name and email, set a new password, deactivate or reactivate, and delete with email confirmation. Deactivation, password changes and deletion sign the person out everywhere.
+7. Security: scrypt passwords, server-side sessions in `HttpOnly`, `SameSite=Strict` cookies (only a hash is stored), rate-limited sign-in, one answer for every failed sign-in, cross-site requests refused, no caching or search indexing of admin pages, and no update or delete of messages.
+8. Works on phones down to 320 px: tables become cards and the message panel fills the screen. Follows the light or dark theme; the violet accent and "Admin console" badge distinguish it from the user dashboard.
 
 ### User accounts and dashboards (added 2026-12-08)
 
 1. Accounts: `/register` and `/login`. Only signed-in users can send a message (D-66). The public page links to sign-in and registration, then to the form at `/dashboard/new`.
-2. Each person's own dashboard at `/dashboard`: overview (messages sent, unread by staff, read, average time until read, a weekly chart and the latest five), "My messages" (search, filters, keyset paging, detail with the time in their own time zone, delivery and read status with time), "New message" (prefilled, confirmation linked to the message) and "Activity".
+2. Each person's own dashboard at `/dashboard`: overview (messages sent, unread by staff, read, average time until read, a weekly chart and the latest five), "My messages" (search, filters, keyset paging, detail with the time in their own time zone, delivery and read status with time), "New message" (prefilled, confirmation linked to the message). The activity feed moved to the admin console in D-72.
 3. Account settings at `/account`: display name, theme, time zone, change password, sessions with "sign out this session" and "sign out everywhere", and delete account behind a password confirmation.
 4. Privacy and safety: a person only ever sees their own messages (another account's ID answers 404), users never see which staff member read a message, older anonymous messages are never linked by email, and logs carry IDs and field names only. Design in `adr/0003-multi-user-accounts.md`.
 

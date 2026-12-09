@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { displayNameField, emailField, newPasswordField } from './userAuthSchemas.js';
 import { cursorField, limitField } from '../utils/cursor.js';
+import { ACTIVITY_TYPES } from '../services/adminActivityService.js';
 import { ID_PATTERN } from './ids.js';
 import { timeZoneField } from './timeZone.js';
 
@@ -59,6 +60,14 @@ export const usersListQuerySchema = z.strictObject({
 const bodyOptions = {
   error: (issue) => (issue.code === 'invalid_type' ? 'Request body must be a JSON object' : undefined),
 };
+
+/** GET /api/admin/activity: every account's activity, newest first, keyset paged (D-72). */
+export const activityQuerySchema = z.strictObject({
+  userId: z.string().regex(ID_PATTERN, 'Must be a user id').transform((v) => v.toLowerCase()).optional(),
+  type: z.enum(ACTIVITY_TYPES, { error: `Must be one of ${ACTIVITY_TYPES.join(', ')}` }).optional(),
+  limit: limitField(100, 25),
+  cursor: cursorField.optional(),
+});
 
 /** POST /api/admin/users: staff create an account with a first password the person changes later. */
 export const createUserSchema = z.strictObject(

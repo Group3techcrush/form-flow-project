@@ -50,7 +50,6 @@ const signedIn = (overrides = {}) => ({
   'GET /api/auth/me': ME,
   'GET /api/me/stats': () => jsonResponse(200, STATS),
   'GET /api/me/submissions': () => jsonResponse(200, { items: [MSG_WAITING, MSG], nextCursor: null }),
-  'GET /api/me/activity': () => jsonResponse(200, { items: [] }),
   'GET /api/auth/sessions': () => jsonResponse(200, { items: SESSIONS }),
   ...overrides,
 })
@@ -267,21 +266,13 @@ describe('new message', () => {
 })
 
 describe('activity', () => {
-  it('describes each event in words and links message events', async () => {
-    mockApi(
-      signedIn({
-        'GET /api/me/activity': () =>
-          jsonResponse(200, {
-            items: [
-              { type: 'submission_read', at: '2026-12-08T09:00:00.000Z', submissionId: MSG.id },
-              { type: 'password_changed', at: '2026-12-07T09:00:00.000Z' },
-            ],
-          }),
-      }),
-    )
+  it('is no longer part of the user dashboard: it moved to the admin console (D-72)', async () => {
+    const fetchFn = mockApi(signedIn())
     open('/dashboard/activity')
-    expect(await screen.findByRole('link', { name: 'Our team read your message' })).toHaveAttribute('href', `/dashboard/submissions/${MSG.id}`)
-    expect(screen.getByText('You changed your password')).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'This page does not exist' })).toBeInTheDocument()
+    const nav = screen.getAllByRole('navigation').find((n) => within(n).queryByRole('link', { name: /My messages/ }))
+    expect(within(nav).queryByRole('link', { name: /Activity/ })).not.toBeInTheDocument()
+    expect(fetchFn.mock.calls.some(([url]) => url.includes('/activity'))).toBe(false)
   })
 })
 

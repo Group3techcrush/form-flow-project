@@ -10,15 +10,26 @@ const AUTH_JSON_LIMIT = '4kb';
 /**
  * End user authentication API, mounted at /api/auth.
  * Uses a separate cookie (ff_user_session) and separate tables (users, user_sessions)
- * from the admin console.
+ * from the admin console. POST /login is the one sign in for everyone: an
+ * address that belongs to a staff account opens a staff session instead (D-71).
  */
-export function createAuthRouter({ config, db, auth: sharedAuth, userLoginLimiter, registerLimiter, passwordChangeLimiter }) {
+export function createAuthRouter({
+  config,
+  db,
+  auth: sharedAuth,
+  staffAuth = null,
+  userLoginLimiter,
+  registerLimiter,
+  passwordChangeLimiter,
+}) {
   const router = Router();
   const auth = sharedAuth ?? createUserAuthService({ db, sessionTtlMs: config.auth.sessionTtlMs });
   const controller = createAuthController({
     auth,
     cookie: { ttlMs: config.auth.sessionTtlMs, cookieSecure: config.auth.cookieSecure },
     emailVerificationEnabled: config.auth.emailVerificationEnabled,
+    // POST /login also signs staff in, by email (DECISIONS D-71).
+    staff: staffAuth ? { auth: staffAuth, cookie: { ttlMs: config.admin.sessionTtlMs, cookieSecure: config.admin.cookieSecure } } : null,
   });
 
   const signedIn = requireUser(auth);

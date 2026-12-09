@@ -44,4 +44,3 @@ export function listMySubmissions({ q, status, from, to, limit = 20, cursor } = 
 
 export const getMySubmission = (id, options) => apiRequest(`/api/me/submissions/${encodeURIComponent(id)}`, options)
 export const getMyStats = ({ tz, weeks = 12 } = {}, options) => apiRequest(`/api/me/stats${query({ tz, weeks })}`, options)
-export const getMyActivity = ({ limit = 30 } = {}, options) => apiRequest(`/api/me/activity${query({ limit })}`, options)

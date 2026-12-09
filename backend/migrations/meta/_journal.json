@@ -29,6 +29,13 @@
       "when": 1796729939709,
       "tag": "0003_add_user_preferences",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796821232935,
+      "tag": "0004_admin_email_and_activity",
+      "breakpoints": true
     }
   ]
 }

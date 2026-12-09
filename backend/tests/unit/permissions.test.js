@@ -11,9 +11,11 @@ import { ADMIN_ROLES } from '../../src/models/admin.js';
 import { USER_ROLES } from '../../src/models/user.js';
 import { previousWeeks, weekStart } from '../../src/services/userDashboardService.js';
 import { encodeCursor } from '../../src/utils/cursor.js';
-import { bulkReadSchema, usersListQuerySchema } from '../../src/validation/adminSchemas.js';
+import { activityQuerySchema, bulkReadSchema, usersListQuerySchema } from '../../src/validation/adminSchemas.js';
+import * as meSchemas from '../../src/validation/meSchemas.js';
 import { updateProfileSchema } from '../../src/validation/userAuthSchemas.js';
-import { meActivityQuerySchema, meListQuerySchema, meStatsQuerySchema } from '../../src/validation/meSchemas.js';
+
+const { meListQuerySchema, meStatsQuerySchema } = meSchemas;
 
 const ID = '019af1c2-7b3e-7d41-9a6c-3f2e8b7c1d05';
 
@@ -73,7 +75,13 @@ describe('dashboard query schemas', () => {
     expect(meListQuerySchema.safeParse({ limit: '1.5' }).success).toBe(false);
     expect(meStatsQuerySchema.parse({})).toEqual({ tz: 'UTC', weeks: 12 });
     expect(meStatsQuerySchema.safeParse({ weeks: '0' }).success).toBe(false);
-    expect(meActivityQuerySchema.safeParse({ limit: '10', userId: ID }).success).toBe(false);
+    expect(meSchemas).not.toHaveProperty('meActivityQuerySchema'); // the feed moved to staff (D-72)
+    expect(activityQuerySchema.parse({})).toEqual({ limit: 25 });
+    expect(activityQuerySchema.parse({ type: 'signed_in', userId: ID.toUpperCase() })).toEqual({ type: 'signed_in', userId: ID, limit: 25 });
+    expect(activityQuerySchema.safeParse({ type: 'deleted_everything' }).success).toBe(false);
+    expect(activityQuerySchema.safeParse({ userId: 'not-an-id' }).success).toBe(false);
+    expect(activityQuerySchema.safeParse({ limit: '101' }).success).toBe(false);
+    expect(activityQuerySchema.safeParse({ q: 'anything' }).success).toBe(false);
     expect(usersListQuerySchema.parse({})).toEqual({ status: 'all', limit: 25 });
     expect(usersListQuerySchema.safeParse({ limit: '101' }).success).toBe(false);
   });

@@ -10,9 +10,9 @@ export const USER_ROLES = Object.freeze(['user']);
 export const USER_THEMES = Object.freeze(['system', 'light', 'dark']);
 
 /**
- * Account events shown in the user's activity feed. Only a type and a time are
- * stored: no IP address, no browser, no content. "Submitted" and "read by staff"
- * are not events; the feed reads them from submissions.
+ * Account events shown to staff in the admin activity feed (D-72). Only a type
+ * and a time are stored: no IP address, no browser, no content. "Message sent"
+ * and "message opened by staff" are not events; the feed reads them from submissions.
  */
 export const USER_EVENT_TYPES = Object.freeze([
   'account_created',
@@ -100,7 +100,7 @@ export const userSessions = pgTable(
   ],
 );
 
-/** The user's account events (activity feed). Deleted with the account. */
+/** Account events, shown to staff in the admin activity feed (D-72). Deleted with the account. */
 export const userEvents = pgTable(
   'user_events',
   {
@@ -113,6 +113,8 @@ export const userEvents = pgTable(
   },
   (t) => [
     index('user_events_user_id_created_at_id_idx').on(t.userId, t.createdAt.desc().nullsFirst(), t.id.desc().nullsFirst()),
+    // The staff activity feed reads every account's events newest first (D-72).
+    index('user_events_created_at_id_idx').on(t.createdAt.desc().nullsFirst(), t.id.desc().nullsFirst()),
     check('user_events_type_check', sql`${t.type} IN (${sql.raw(USER_EVENT_TYPES.map((v) => `'${v}'`).join(', '))})`),
   ],
 );

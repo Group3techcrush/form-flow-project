@@ -3,6 +3,7 @@ import { getDummyHash, hashPassword, verifyPassword } from '../auth/password.js'
 import { hashToken, newSessionToken } from '../auth/session.js';
 import { userEvents, userSessions, users } from '../db/schema.js';
 import { USER_EVENT_RETENTION_DAYS, toPublicUser, toPublicUserSession } from '../models/user.js';
+import { isStaffEmail } from './adminAuthService.js';
 
 const TOUCH_INTERVAL_MS = 60_000; // update lastSeenAt at most once a minute per session
 const RETENTION_MS = USER_EVENT_RETENTION_DAYS * 86_400_000;
@@ -21,13 +22,15 @@ export function createUserAuthService({ db, sessionTtlMs, now = () => new Date()
     /**
      * Register an account. Always runs one scrypt hash even when the email is
      * already registered, so response status, body and timing never reveal
-     * whether an address exists.
+     * whether an address exists. A staff member's address counts as taken
+     * (one address, one person: DECISIONS D-71).
      */
     async register({ email, displayName, password }) {
       const normalizedEmail = String(email).trim().toLowerCase();
       const passwordHash = await hashPassword(password);
       const at = now();
       return q().transaction(async (tx) => {
+        if (await isStaffEmail(tx, normalizedEmail)) return { created: false };
         const inserted = await tx
           .insert(users)
           .values({ email: normalizedEmail, displayName, passwordHash, createdAt: at, updatedAt: at })

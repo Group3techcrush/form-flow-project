@@ -7,6 +7,7 @@ import { requireJson } from '../middleware/requireJson.js';
 import { noStore, rejectCrossSite, requireUser } from '../middleware/auth.js';
 import { Capabilities, requireCapability } from '../auth/permissions.js';
 import { createSubmissionService } from '../services/submissionService.js';
+import { createAdminAuthService } from '../services/adminAuthService.js';
 import { createUserAuthService } from '../services/userAuthService.js';
 import { createAdminRouter } from './admin.js';
 import { createAuthRouter } from './auth.js';
@@ -30,6 +31,8 @@ export function createApiRouter({
   const readOnly = methodNotAllowed(['GET', 'HEAD']);
   // One user session service for sign in, the dashboard and sending messages.
   const userAuth = createUserAuthService({ db, sessionTtlMs: config.auth.sessionTtlMs });
+  // Staff sessions: the admin API checks them, and the shared sign in opens them (D-71).
+  const staffAuth = createAdminAuthService({ db, sessionTtlMs: config.admin.sessionTtlMs });
 
   router.route('/health/live').get(health.live).all(readOnly);
   router.route('/health').get(health.health).all(readOnly);
@@ -52,9 +55,9 @@ export function createApiRouter({
   // read them under /api/admin (DECISIONS D-14, superseded in part by D-22).
   router.route('/submissions/:id').all(methodNotAllowed([]));
 
-  router.use('/auth', createAuthRouter({ config, db, auth: userAuth, userLoginLimiter, registerLimiter, passwordChangeLimiter }));
+  router.use('/auth', createAuthRouter({ config, db, auth: userAuth, staffAuth, userLoginLimiter, registerLimiter, passwordChangeLimiter }));
   router.use('/me', createMeRouter({ db, auth: userAuth }));
-  router.use('/admin', createAdminRouter({ config, db, loginLimiter }));
+  router.use('/admin', createAdminRouter({ config, db, auth: staffAuth, loginLimiter }));
 
   return router;
 }

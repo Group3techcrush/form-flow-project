@@ -46,6 +46,10 @@ export const submissions = pgTable(
     index('submissions_created_at_id_idx').on(t.createdAt.desc().nullsFirst(), t.id.desc().nullsFirst()),
     index('submissions_email_created_at_idx').on(t.email, t.createdAt.desc().nullsFirst()),
     index('submissions_user_id_created_at_id_idx').on(t.userId, t.createdAt.desc().nullsFirst(), t.id.desc().nullsFirst()),
+    // "Opened by staff" entries of the admin activity feed, newest first (D-72).
+    index('submissions_read_at_id_idx')
+      .on(t.readAt.desc().nullsFirst(), t.id.desc().nullsFirst())
+      .where(sql`${t.readAt} IS NOT NULL`),
     check('submissions_name_check', sql`char_length(${t.name}) BETWEEN ${n(L.name.min)} AND ${n(L.name.max)} AND ${t.name} = btrim(${t.name})`),
     check(
       'submissions_email_check',

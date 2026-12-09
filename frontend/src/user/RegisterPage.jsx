@@ -61,6 +61,11 @@ export default function RegisterPage() {
     // Signing in with the new password tells us which: on success go straight in.
     try {
       const data = await signIn(email, values.password)
+      if (data.realm === 'staff') {
+        // The address belongs to a staff member, who typed their own password: go to the console.
+        navigate(safeNext(null, 'staff'), { replace: true })
+        return
+      }
       setSessionUser(data.user)
       navigate(next, { replace: true })
     } catch {
